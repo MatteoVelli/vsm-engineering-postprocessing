@@ -1,6 +1,6 @@
 # Known Limitations
 
-Version 1.5.1 provides deterministic profile reporting for Electric, Hybrid and
+Version 1.5.2 provides deterministic profile reporting for Electric, Hybrid and
 Full Size Sprayer Diesel, subject to the following boundaries.
 
 The 4 November motor-reporting release is validated with the real Electric 03
@@ -11,7 +11,7 @@ Motor curves must be entered for the current run. Missing inputs are not replace
 by synthetic defaults. PowerPoint motor brand/model fields are intentionally blank
 and editable. Excel edits require report regeneration to refresh PowerPoint and
 continuous-limit episode analysis.
-Use a short extraction location for `VSM_Sergio_v1.5.1`; deeply nested paths plus
+Use a short extraction location for `VSM_Sergio_v1.5.2`; deeply nested paths plus
 long VSM basenames can exceed the host's Windows path-length limit.
 
 1. Current profiles follow the Diesel `_04` and Electric/Hybrid `_08` reporting layouts; original profiles remain explicit legacy options. Release checks use the updated Diesel `_07` CSV and Electric UoL `_04` CSV, including nonzero gearbox torque and Sergio-confirmed HV power. The available Caiman SP Hybrid reference and controlled integrations are validated, including generator activity and correct rejection of negative chemical contents. A newer client Hybrid export beyond this reference is not claimed as tested.

@@ -2,7 +2,7 @@
 
 ## First-Time Setup
 
-1. Extract the complete v1.5.1 ZIP into `C:\VSM_PostProcessing\` or another short writable local folder outside OneDrive; do not run it inside the ZIP. Desktop and Documents may be synced.
+1. Extract the complete v1.5.2 ZIP into `C:\VSM_PostProcessing\` or another short writable local folder outside OneDrive; do not run it inside the ZIP. Desktop and Documents may be synced.
 2. Open the extracted folder.
 3. Double-click `SETUP_VSM_TOOL.bat`.
 4. Follow the on-screen instructions.
@@ -110,8 +110,8 @@ or invalid wheel resistance measurements disable only their dependent plots;
 PowerPoint identifies unavailable plot data. Explicit legacy profiles are unchanged.
 
 The 2026-11-23 ZIP is named
-`VSM_Engineering_PostProcessing_v1.5.1_2026-11-23_Sergio_Ready.zip` and contains
-the shorter folder `VSM_Sergio_v1.5.1` to avoid Windows path-length problems.
+`VSM_Engineering_PostProcessing_v1.5.2_2026-11-23_Sergio_Ready.zip` and contains
+the shorter folder `VSM_Sergio_v1.5.2` to avoid Windows path-length problems.
 Use a short local extraction location, such as `C:\VSM_PostProcessing\`, outside OneDrive.
 Keep the two root launchers beside `Tool`. With the complete real Electric 03
 reference inputs, this release generates 30 native Excel charts and 17 slides:
@@ -182,7 +182,7 @@ simulation operating points, without inferred capability curves or conversions.
 
 ## Supported Runtime
 
-Application version is 1.5.1. Use Python >=3.11,<3.12; automatic bootstrap
+Application version is 1.5.2. Use Python >=3.11,<3.12; automatic bootstrap
 targets official CPython 3.11.9. The tested Streamlit version is 1.49.1 (declared
 range >=1.49.1,<1.50). Setup installs NumPy >=1.26,<3, openpyxl >=3.1,<4,
 PyYAML >=6,<7, matplotlib >=3.9,<4 and python-pptx >=1,<2.

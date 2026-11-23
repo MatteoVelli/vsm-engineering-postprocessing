@@ -4,6 +4,8 @@ import numpy as np
 from openpyxl import load_workbook
 from pptx import Presentation
 import pytest
+from pptx.enum.shapes import MSO_SHAPE_TYPE
+from pptx.util import Inches
 
 from vsm_postprocessing.battery import AUTONOMY_CHANNELS, AUTONOMY_ID, AUTONOMY_LABEL, calculate_battery_autonomy
 from vsm_postprocessing.errors import ConfigurationError
@@ -70,11 +72,12 @@ def test_nominal_capacity_alone_cannot_supply_off_baseline_stored_energy():
     assert autonomy(soc=[80, 79], inputs=inputs).hours is None
 
 
-@pytest.mark.parametrize('kind,count,final_energy', [
-    ('electric', 2, 294.393), ('hybrid', 7, 294.393), ('hybrid', 3, 300), ('electric', 4, 297.780),
-    ('hybrid', 3, 297.779),
+@pytest.mark.parametrize('kind,count,final_energy,scope', [
+    ('electric', 2, 294.393, 'operating_only'), ('hybrid', 7, 294.393, 'operating_only'),
+    ('hybrid', 3, 300, 'unknown'), ('electric', 4, 297.780, 'operating_only'),
+    ('hybrid', 3, 297.779, 'operating_only'), ('electric', 3, 294.393, 'includes_loading_unloading'),
 ])
-def test_exported_autonomy(tmp_path, kind, count, final_energy):
+def test_exported_autonomy(tmp_path, kind, count, final_energy, scope):
     data = dataset_for(kind, np.linspace(230, 384, count))
     energy, soc, _ = AUTONOMY_CHANNELS
     nondepleting = final_energy >= 297.780
@@ -83,9 +86,10 @@ def test_exported_autonomy(tmp_path, kind, count, final_energy):
     data.values[:, data.channel_index(soc)] = np.linspace(85, final_soc, count)
     if kind == 'hybrid' and not nondepleting:
         data.values[1, data.channel_index(energy)] = 299  # Intermediate charging, positive net cycle depletion.
-    expected = 'N/A' if nondepleting else pytest.approx(297.780 * 154 / (3600 * .7 * (297.780 - final_energy)))
+    unavailable = nondepleting or scope == 'includes_loading_unloading'
+    expected = 'N/A' if unavailable else pytest.approx(297.780 * 154 / (3600 * .7 * (297.780 - final_energy)))
     book = generate_profile_excel_report(csv_for(data, tmp_path / 'Cycle.csv'), profile_path(kind), tmp_path,
-                                         reporting_inputs={'battery_autonomy_cycle_scope': 'operating_only'})
+                                         reporting_inputs={'battery_autonomy_cycle_scope': scope})
     source = book.statistics_result.battery_autonomy
     assert (source.hours if source.hours is not None else 'N/A') == expected
     cached = load_workbook(book.report_path, data_only=True)
@@ -96,15 +100,18 @@ def test_exported_autonomy(tmp_path, kind, count, final_energy):
         value = summary.cell(4, label.column)
         stat, = [row[2] for row in formulas['Statistics'] if row[0].value == AUTONOMY_ID]
         assert value.value == f"='Statistics'!{stat.coordinate}" and value.number_format == '0.00'
-        assert 'LOOKUP(' in stat.value and 'MATCH(' in stat.value and f'${count+4}' in stat.value
+        if scope == 'includes_loading_unloading':
+            assert stat.value == '="N/A"'
+        else:
+            assert 'LOOKUP(' in stat.value and 'MATCH(' in stat.value and f'${count+4}' in stat.value
         assert cached['Statistics'][stat.coordinate].value == expected
         status = stat.offset(column=2)
         assert status.value == f'=IF(ISNUMBER({stat.coordinate}),"extrapolated","unavailable")'
-        assert cached['Statistics'][status.coordinate].value == ('unavailable' if nondepleting else 'extrapolated')
+        assert cached['Statistics'][status.coordinate].value == ('unavailable' if unavailable else 'extrapolated')
         assert stat.offset(column=4).value.startswith('At generation:')
         assert ('High sensitivity' in stat.offset(column=4).value) == bool(source.warning)
         assert cached[summary.title][value.coordinate].value == expected
-        assert 'excluded' in summary.cell(5, label.column).value
+        assert source.cycle_note in summary.cell(5, label.column).value
         assert formulas.calculation.calcMode == 'auto' and formulas.calculation.fullCalcOnLoad
     finally:
         cached.close()
@@ -115,20 +122,35 @@ def test_exported_autonomy(tmp_path, kind, count, final_energy):
     assert manifest['displayed_kpi_count'] == sum(len(s['statistics']) for s in manifest['slides'])
     assert manifest['displayed_kpi_count'] == sum(len(s.statistic_ids) for s in report.powerpoint_result.config.slides) + 2
     assert f'Displayed KPIs: {report.displayed_kpi_count}' in report.summary_path.read_text()
+    available_metrics = {item.statistic_id for item in report.powerpoint_result.statistics_result.statistics}
     for index, slide_id in [(2, 'executive_results'), (7, 'agrochemical_battery')]:
         assert report.powerpoint_result.config.slides[index].slide_id == slide_id
-        line, = [s for s in prs.slides[index].shapes if s.has_text_frame and 'Battery Autonomy' in s.text]
-        assert source.display in line.text
+        shapes = list(prs.slides[index].shapes)
+        label, = [s for s in shapes if s.has_text_frame and s.text == 'AUTONOMY']
+        value, = [s for s in shapes if s.name == AUTONOMY_ID]
+        assert value.text == source.display
+        if source.hours is not None:
+            assert [r.text for r in value.text_frame.paragraphs[0].runs] == [f'{source.hours:.2f}', ' h']
+        cards = [s for s in shapes if s.shape_type == MSO_SHAPE_TYPE.AUTO_SHAPE and not s.text
+                 and s.width > Inches(1) and Inches(1.7) <= s.top < Inches(6 if index == 2 else 3)]
+        assert len(cards) == sum(metric in available_metrics for metric in manifest['slides'][index]['statistics'])
+        assert len({(s.width, s.height) for s in cards}) == 1
+        card, = [c for c in cards if all(c.left <= s.left and c.top <= s.top
+                 and s.left + s.width <= c.left + c.width and s.top + s.height <= c.top + c.height
+                 for s in (label, value))]
+        assert all(c.shape_id == card.shape_id or c.left + c.width <= card.left or card.left + card.width <= c.left
+                   or c.top + c.height <= card.top or card.top + card.height <= c.top for c in cards)
         assert manifest['slides'][index]['statistics'].count(AUTONOMY_ID) == 1
-        assert ('High sensitivity' in line.text) == bool(source.warning)
-        assert str(line.text_frame.paragraphs[0].runs[0].font.color.rgb) == ('FFFFFF' if index == 2 else '17246E')
+        scope_box, = [s for s in shapes if s.name == 'Autonomy cycle qualification']
+        scope_text = {'operating_only': 'excluding loading/unloading', 'unknown': 'loading/unloading exclusion unverified',
+                      'includes_loading_unloading': 'includes loading/unloading'}[scope]
+        assert scope_box.text.startswith(f'Recorded cycle: {scope_text}.') and '85% initial SOC' in scope_box.text
+        assert ('net battery depletion' in scope_box.text) == (kind == 'hybrid')
+        details = [s.text for s in shapes if s.name == 'Autonomy engineering qualification']
+        assert details == ([source.reason or source.warning] if source.reason or source.warning else [])
+        assert all(source.display not in s.text for s in shapes if s.has_text_frame and s.top < card.top
+                   and s.name.startswith('Autonomy'))
+        assert not any('Battery Autonomy' in s.text for s in shapes if s.has_text_frame)
+        assert scope_box.top + scope_box.height <= min(c.top for c in cards)
         note = json.loads(prs.slides[index].notes_slide.notes_text_frame.text)['statistics'][AUTONOMY_ID]
         assert note['value'] == source.hours
-        assert ('No positive net' if nondepleting else 'loading/unloading excluded') in line.text
-        if kind == 'hybrid':
-            assert 'net depletion' in line.text
-        for other in prs.slides[index].shapes:
-            if other.shape_id == line.shape_id:
-                continue
-            assert (other.left + other.width <= line.left or line.left + line.width <= other.left or
-                    other.top + other.height <= line.top or line.top + line.height <= other.top)

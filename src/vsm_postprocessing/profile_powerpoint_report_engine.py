@@ -722,6 +722,9 @@ def _render_template_slide(
         # Keep capacity/rate visible even when Hybrid substitutes inactive-agro plots.
         stats = [item for item in stats if item.statistic_id not in {'agrochemical_discharge_max', 'agro_capacity_observed_kg', 'agro_discharge_rate_kg_per_km'}]
         stats = [statistics_by_id['agro_capacity_observed_kg'], statistics_by_id['agro_discharge_rate_kg_per_km'], *stats]
+    if AUTONOMY_ID in extra and slide_def.slide_id in _AUTONOMY_SLIDES:
+        stats.append(replace(statistics_by_id[AUTONOMY_ID], display_name='AUTONOMY'))
+        _add_autonomy_qualification(slide, excel_result, template_slide_number)
     _replace_kpi_slots(shapes, template_slide_number, stats, layout, display_overrides={key: item['display'] for key, item in extra.items()})
     if template_slide_number == 8 and excel_result.profile.metadata.powertrain in {'electric', 'hybrid'}:
         note = 'Capacity: observed maximum inferred load [kg]; not nominal tank capacity. See Statistics / manifest for source and quality warnings.'
@@ -758,24 +761,30 @@ def _render_template_slide(
             _add_text_box(slide, '\n'.join(slide_def.body), Inches(.6), Inches(6.66), Inches(12.13), Inches(.24),
                           font_size=10.5, color=_ASTAUTO_MUTED, italic=True)
     _replace_drive_cycle_terminology(slide)
-    if AUTONOMY_ID in extra and slide_def.slide_id in _AUTONOMY_SLIDES:
-        metric = extra[AUTONOMY_ID]
-        label = metric['ppt_label']
-        if excel_result.profile.metadata.powertrain == 'hybrid':
-            label += ' from net depletion'
-        qualifier = metric['reason'] or excel_result.statistics_result.battery_autonomy.cycle_note
-        # Executive Results uses the dark template. The agro page uses the light template.
-        color = RGBColor.from_string('FFFFFF') if slide_def.slide_id == 'executive_results' else _ASTAUTO_NAVY
-        if metric['warning']:
-            qualifier = 'High sensitivity. ' + excel_result.statistics_result.battery_autonomy.cycle_note
-        shape = _add_text_box(slide, f"{label}: {metric['display']}    {qualifier}",
-                      Inches(.6), Inches(1.32), Inches(12.13), Inches(.33),
-                      font_size=11 if metric['warning'] else 13, color=color, bold=True)
-        shape.name = AUTONOMY_ID
+
+
+def _add_autonomy_qualification(slide, result, page):
+    autonomy = result.statistics_result.battery_autonomy
+    scope = {
+        'operating_only': 'Recorded cycle: excluding loading/unloading.',
+        'unknown': 'Recorded cycle: loading/unloading exclusion unverified.',
+        'includes_loading_unloading': 'Recorded cycle: includes loading/unloading.',
+    }[autonomy.inputs.battery_autonomy_cycle_scope]
+    basis = 'Autonomy basis: 85% initial SOC'
+    if result.profile.metadata.powertrain == 'hybrid':
+        basis += ', net battery depletion'
+    detail = autonomy.reason or autonomy.warning
+    color = RGBColor.from_string('FFFFFF') if page == 3 else _ASTAUTO_NAVY
+    top = 1.27 if detail else 1.34
+    _add_text_box(slide, f'{scope}    {basis}.', Inches(.6), Inches(top), Inches(12.13),
+                  Inches(.21), font_size=11, color=color).name = 'Autonomy cycle qualification'
+    if detail:
+        _add_text_box(slide, detail, Inches(.6), Inches(1.48), Inches(12.13), Inches(.21),
+                      font_size=11, color=color, bold=True).name = 'Autonomy engineering qualification'
 
 
 def _rendered_supplemental_kpis(prs, config):
-    """Count each inline autonomy field and each additional torque card once."""
+    """Count each rendered autonomy value and each additional torque card once."""
     result = {}
     for slide, definition in zip(prs.slides, config.slides):
         metrics = []
@@ -1657,6 +1666,8 @@ def _replace_kpi_slots(
             shapes.append(collection[-1])
         slots.append(_TemplateKpiSlot(start + 2, start + 3))
     _fit_kpi_slot_groups(shapes, tuple(slots), len(statistics), force=expanded)
+    if statistics and getattr(statistics[-1], 'statistic_id', None) == AUTONOMY_ID:
+        _layout_autonomy_cards([_kpi_card_group(shapes, slot) for slot in slots[:len(statistics)]], slide_number)
     for index, slot in enumerate(slots):
         if index >= len(statistics):
             continue
@@ -1666,10 +1677,54 @@ def _replace_kpi_slots(
         if display_overrides:
             display = display_overrides.get(getattr(statistics[index], 'statistic_id', ''), display)
         _set_value_text_preserve_runs(shapes[slot.value], display)
+        if getattr(statistics[index], 'statistic_id', None) == AUTONOMY_ID:
+            shapes[slot.value].name = AUTONOMY_ID
         if len(display) > 22:
             for paragraph in shapes[slot.value].text_frame.paragraphs:
                 for run in paragraph.runs:
                     run.font.size = Pt(14)
+
+
+def _layout_autonomy_cards(groups, page):
+    """Reflow the template's native card, dot, label and value inside its KPI area."""
+    executive = page == 3
+    compact = not executive and len(groups) > 6
+    columns = min(3, len(groups)) if executive else math.ceil(len(groups) / 2) if compact else len(groups)
+    rows = math.ceil(len(groups) / columns)
+    gap = Inches(.16)
+    row_gap = Inches(.14 if executive else .06)
+    top = Inches(1.85 if executive else 1.72)
+    height = (Inches(4.16 if executive else 1.30) - (rows - 1) * row_gap) // rows
+    width = (Inches(12.13) - (columns - 1) * gap) // columns
+    for index, (card, dot, label, value) in enumerate(groups):
+        x = Inches(.6) + (index % columns) * (width + gap)
+        y = top + (index // columns) * (height + row_gap)
+        card.left, card.top, card.width, card.height = x, y, width, height
+        dot.left, dot.top = x + Inches(.12 if compact else .18), y + Inches(.12 if compact else .17)
+        label.left, label.top = dot.left + Inches(.18), y + Inches(.07)
+        label.text_frame.margin_left = label.text_frame.margin_right = 0
+        label.text_frame.margin_top = label.text_frame.margin_bottom = 0
+        label.height = Inches(.48)
+        value.text_frame.word_wrap = False
+        value.text_frame.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+        if compact:
+            # Two short rows above the original charts. Labels and values sit side by side.
+            value.width = int(width * .44)
+            value.left = x + width - value.width - Inches(.10)
+            label.width = value.left - label.left - Inches(.05)
+            value.top, value.height = y + Inches(.07), height - Inches(.14)
+            value.text_frame.vertical_anchor = MSO_ANCHOR.MIDDLE
+            value.text_frame.paragraphs[0].alignment = PP_ALIGN.RIGHT
+            for i, run in enumerate(value.text_frame.paragraphs[0].runs):
+                run.font.size = Pt(18 if i == 0 else 10)
+        else:
+            label.width = x + width - Inches(.10) - label.left
+            value.left, value.width = x + Inches(.20), width - Inches(.30)
+            value.height = Inches(.60)
+            value.top = y + height - value.height - Inches(.10)
+        if index == len(groups) - 1 and not executive:
+            dot.fill.fore_color.rgb = _ASTAUTO_ORANGE
+            value.text_frame.paragraphs[0].runs[0].font.color.rgb = _ASTAUTO_ORANGE
 
 
 def _fit_kpi_slot_groups(shapes: list[Any], slots: tuple[_TemplateKpiSlot, ...], statistic_count: int, *, force: bool = False) -> None:

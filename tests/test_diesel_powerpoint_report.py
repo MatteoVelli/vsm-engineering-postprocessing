@@ -96,7 +96,7 @@ def test_all_displayed_kpis_retain_canonical_values_and_units(report):
 def test_diesel_terms_and_existing_plot_bytes_with_no_crop(report):
     prs = Presentation(report.presentation_path)
     text = "\n".join(_text(s) for s in prs.slides)
-    for forbidden in ("battery", "soc", "edu", "range extender", "fuel economy", "hybrid", "electric"):
+    for forbidden in ("autonomy", "battery", "soc", "edu", "range extender", "fuel economy", "hybrid", "electric"):
         assert forbidden not in text.lower()
     assert "Diesel powertrain" in text and "Engine Load" not in text
     assert "826.22 Nm" in text and "15.28 L/h" in text

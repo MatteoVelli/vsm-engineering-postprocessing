@@ -1,6 +1,10 @@
-# Deterministic Release Notes - v1.5.1
+# Deterministic Release Notes - v1.5.2
 
-## Current Sergio release (2026-11-23)
+## Current Sergio release 1.5.2 (2026-11-23)
+
+Open Executive Results or Agrochemical & Battery Behaviour to find the AUTONOMY card. It also appears in the alternate Hybrid view. Read the cycle qualification above the cards for the 85% SOC basis, unavailable results and sensitive Hybrid extrapolations.
+
+## Previous Sergio release 1.5.1 (2026-11-23)
 
 The package is `VSM_Engineering_PostProcessing_v1.5.1_2026-11-23_Sergio_Ready.zip`. Battery Autonomy uses measured stored energy at 85% SOC and elapsed time. Excel recalculates the estimate and status together. PowerPoint includes both placements in its KPI counts.
 

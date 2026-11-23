@@ -1,7 +1,7 @@
 # ASTAUTO VSM Engineering Post-Processing - Sergio delivery
 
-Version 1.5.1, 2026-11-23
-Package: VSM_Engineering_PostProcessing_v1.5.1_2026-11-23_Sergio_Ready.zip
+Version 1.5.2, 2026-11-23
+Package: VSM_Engineering_PostProcessing_v1.5.2_2026-11-23_Sergio_Ready.zip
 
 ## Replace your previous installation
 
@@ -14,7 +14,7 @@ installation automatically.
 3. Keep the previous ZIP and installation folder as backups. Back up Tool/outputs,
    including ui_runs, and any custom profiles, metadata YAML or reference inputs.
 4. Download and extract the complete ZIP into C:\VSM_PostProcessing\.
-   Open C:\VSM_PostProcessing\VSM_Sergio_v1.5.1\. The two BAT launchers must
+   Open C:\VSM_PostProcessing\VSM_Sergio_v1.5.2\. The two BAT launchers must
    remain beside the Tool folder. Do not run files from inside the ZIP.
 5. Use a fresh local folder outside OneDrive, SharePoint or other sync folders.
    Desktop and Documents may be synced by OneDrive. A short writable local path
@@ -71,10 +71,10 @@ while density is unknown. Positive signed rates indicate emptying and negative
 rates indicate filling. A configured volume or flow counter is shown as unsigned
 throughput. Harvester-specific force validation awaits a representative export.
 
-Check the version shown in the application is 1.5.1. Import a familiar VSM file,
+Check the version shown in the application is 1.5.2. Import a familiar VSM file,
 validate its mapped channels, generate both reports and open them. Existing v1.5.0
 reporting inputs remain compatible. Merge your own overrides into copies of the
-new defaults. The two new autonomy settings are optional.
+new defaults. The autonomy settings are optional. On slides 3 and 8, read the AUTONOMY card together with the cycle qualification above it.
 
 ## If setup or startup fails
 

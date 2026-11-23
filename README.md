@@ -2,15 +2,15 @@
 
 Professional deterministic Python tool for VSM simulation/test post-processing and engineering reporting.
 
-## Current release 1.5.1 (2026-11-23)
+## Current release 1.5.2 (2026-11-23)
 
-The current delivery is `VSM_Engineering_PostProcessing_v1.5.1_2026-11-23_Sergio_Ready.zip`.
+The current delivery is `VSM_Engineering_PostProcessing_v1.5.2_2026-11-23_Sergio_Ready.zip`.
 Install into a fresh short local folder such as `C:\VSM_PostProcessing\`, outside
 OneDrive. Preserve personal data before replacing an old installation; see the
 [client guide](docs/CLIENT_QUICK_START.md). Diesel ordinary temporal charts use
 zero-based Distance [km]; explicit “Vs Time”/“Time Based” charts use original
 Time [s]. Torque maps retain RPM, with a 0.25-inch Diesel PowerPoint card gutter.
-Engineering calculations and approved Electric/Hybrid layouts are preserved.
+Electric and Hybrid reports display AUTONOMY in a KPI card on slides 3 and 8. The cycle scope and 85% initial SOC basis appear above the cards.
 Electric and Hybrid add user-provided peak/continuous motor inputs, continuous
 assessment and Motor Duty Summary, a native four-curve Motor Torque and Power
 Excel chart with live shaft-power formulas, and a matching PowerPoint slide with

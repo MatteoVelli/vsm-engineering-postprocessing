@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.2 - 2026-11-23 - Autonomy KPI cards
+
+- Display AUTONOMY in a native card on slides 3 and 8 of Electric and Hybrid PowerPoint reports. Keep the cycle scope, 85% SOC basis and any engineering warning above the cards.
+- Preserve existing KPIs, charts, Excel formulas and the validated autonomy calculation.
+
 ## 1.5.1 - 2026-11-23 - Battery Autonomy
 
 - Add the 85% SOC autonomy estimate to Electric and Hybrid Excel reports and PowerPoint slides 3 and 8. Preserve the Househam equation and its 0.7 divisor.
