@@ -1,6 +1,7 @@
 """Traceable reporting inputs; never alter the simulated vehicle data."""
 from dataclasses import dataclass, fields
 import math
+import re
 from typing import Mapping, Any
 
 from .errors import ConfigurationError
@@ -27,8 +28,17 @@ class ReportingInputs:
     agro_volume_provenance: str | None = None
     agro_flow_source: str | None = None
     agro_flow_provenance: str | None = None
+    agro_mass_confirmation_sha256: str | None = None
+    # Divisor in Sergio's Househam workbook, NQ4. Its physical meaning is unspecified.
+    battery_autonomy_correction_factor: float = 0.7
+    battery_autonomy_cycle_scope: str = 'unknown'
 
     def __post_init__(self):
+        factor = self.battery_autonomy_correction_factor
+        if isinstance(factor, bool) or not isinstance(factor, (int, float)) or not math.isfinite(factor) or factor <= 0:
+            raise ConfigurationError('battery_autonomy_correction_factor must be strictly positive and finite')
+        if self.battery_autonomy_cycle_scope not in ('unknown', 'operating_only', 'includes_loading_unloading'):
+            raise ConfigurationError('Invalid battery_autonomy_cycle_scope')
         for key in ('battery_mass_kg', 'density_kg_per_L', 'battery_nominal_capacity_kwh'):
             value = getattr(self, key)
             if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0):
@@ -55,11 +65,15 @@ class ReportingInputs:
         if self.agro_mass_source_policy != 'unconfigured' and (not self.agro_mass_source or not self.agro_mass_source_provenance):
             raise ConfigurationError('Configured agro mass requires a source mapping and policy provenance')
         for item in fields(self):
-            if item.name in {'battery_mass_kg', 'density_kg_per_L', 'battery_nominal_capacity_kwh', 'hitch_force_is_remaining_agro_mass'}:
+            if item.name in {'battery_mass_kg', 'density_kg_per_L', 'battery_nominal_capacity_kwh',
+                             'battery_autonomy_correction_factor', 'hitch_force_is_remaining_agro_mass'}:
                 continue
             value = getattr(self, item.name)
             if value is not None and (not isinstance(value, str) or not value.strip()):
                 raise ConfigurationError(f'{item.name} must be nonempty text')
+        if self.agro_mass_confirmation_sha256 is not None and not re.fullmatch(
+                r'[0-9a-f]{64}', self.agro_mass_confirmation_sha256):
+            raise ConfigurationError('agro_mass_confirmation_sha256 must be a lowercase SHA-256 digest')
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, Any] | None):

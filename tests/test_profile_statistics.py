@@ -358,7 +358,7 @@ def test_latest_electric_profile_derives_nominal_capacity_range_and_zero_chargin
     assert kpis["usable_battery_capacity_85"] == pytest.approx(42.5)
     assert kpis["battery_energy_consumption_wh_per_km"] == pytest.approx(3778.0829156591767)
     assert kpis["range_85_battery_km"] == pytest.approx(11.24909139072848)
-    assert not result.diagnostics
+    assert [d.code for d in result.diagnostics] == ['battery_autonomy_unavailable']
 
 
 def test_latest_electric_road_and_steering_metrics_are_canonical() -> None:
@@ -414,7 +414,7 @@ def test_latest_hybrid_profile_derives_nominal_capacity_without_adding_range_sur
     assert kpis["battery_capacity_100"] == pytest.approx(100.0)
     assert stats["wheel_power_total_max"] == pytest.approx(106.80434160103889)
     assert stats["generator_power_1_max"] == pytest.approx(80.00422042560322)
-    assert not result.diagnostics
+    assert [d.code for d in result.diagnostics] == ['battery_autonomy_unavailable']
 
 
 def test_latest_hybrid_road_height_is_optional_and_steering_zero() -> None:

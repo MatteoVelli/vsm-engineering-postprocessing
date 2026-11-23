@@ -526,7 +526,7 @@ def _render_reporting_metadata_inputs(st, definition, source_path=None):
                         battery_mass_status='user_provided' if mass is not None else 'not_provided',
                         battery_mass_provenance='Manual report input' if mass is not None else None)
     manual = {key: value for key, value in defaults.items() if value != getattr(detected.reporting_inputs, key)}
-    st.caption('Agrochemical mass is calculated automatically using the selected reporting profile.')
+    st.caption('The profile calculates tank Charge/Discharge Rate in kg/m. For a mass-based result in L/m, enter material density (kg/L) and its source in Advanced Configuration.')
     with st.expander('Advanced Configuration'):
         if not st.checkbox('Override automatically detected reporting information', key=widget_key('advanced')):
             return manual
@@ -541,9 +541,9 @@ def _render_reporting_metadata_inputs(st, definition, source_path=None):
             record = next(item for item in profile.metadata.machine_configurations if item['configuration_id'] == selected)
             defaults.update(record['reporting_inputs'])
             defaults['machine_configuration_id'] = selected
-        density = st.checkbox('Specify agrochemical density [kg/L]', value=defaults['density_kg_per_L'] is not None, key=widget_key('density_enabled'))
+        density = st.checkbox('Specify tank material density [kg/L]', value=defaults['density_kg_per_L'] is not None, key=widget_key('density_enabled'))
         if density:
-            density_text = st.text_input('Agrochemical density [kg/L] (strictly positive)', value=str(defaults['density_kg_per_L'] or ''), key=widget_key('density'))
+            density_text = st.text_input('Tank material density [kg/L] (strictly positive)', value=str(defaults['density_kg_per_L'] or ''), key=widget_key('density'))
             try:
                 defaults['density_kg_per_L'] = float(density_text) if density_text.strip() else None
             except ValueError:

@@ -5,7 +5,7 @@ import json
 import math
 import re
 from dataclasses import dataclass
-from itertools import zip_longest
+from itertools import islice, zip_longest
 from pathlib import Path
 from statistics import median
 from typing import Sequence
@@ -174,13 +174,7 @@ def _inspect_xlsx(path: Path, options: ImportOptions) -> DataInspectionResult:
 
         formula_sheet = formula_book[sheet_name]
         value_sheet = value_book[sheet_name]
-        preview = list(
-            formula_sheet.iter_rows(
-                min_row=1,
-                max_row=min(formula_sheet.max_row, 30),
-                values_only=True,
-            )
-        )
+        preview = list(islice(formula_sheet.iter_rows(values_only=True), 30))
         header_row = options.header_row or _detect_header_row_from_rows(preview)
         headers_full = list(_get_preview_or_streamed_row(formula_sheet, preview, header_row))
         if options.last_channel_column is not None:
@@ -272,7 +266,11 @@ def _scan_xlsx_data(
     requested_data_end_row: int | None = None,
 ) -> _NumericScan:
     max_data_row = requested_data_end_row or value_sheet.max_row
-    if max_data_row > value_sheet.max_row:
+    if requested_data_end_row is not None and value_sheet.max_row is None:
+        # A streaming XLSX writer can omit the optional dimension element.
+        # Only an explicit end-row override requires a separate bounds scan.
+        value_sheet.calculate_dimension(force=True)
+    if requested_data_end_row is not None and requested_data_end_row > value_sheet.max_row:
         raise FileImportError(
             f"Requested data_end_row {max_data_row} exceeds worksheet maximum row {value_sheet.max_row}"
         )

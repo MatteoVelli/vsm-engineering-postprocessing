@@ -10,7 +10,7 @@ import numpy as np
 from openpyxl.comments import Comment
 from openpyxl.utils import get_column_letter, quote_sheetname
 
-from .battery import SOC_FRACTION_EPSILON
+from .battery import AUTONOMY_CHANNELS, SOC_FRACTION_EPSILON, TIME_UNITS_PER_MINUTE
 from .excel_formulas import statistic_formula, write_formula
 from .math_engine import _evaluate_node
 from .profile_math import DEFAULT_PROFILE_MATH_CONSTANTS
@@ -20,6 +20,7 @@ def write_profile_kpi_formulas(workbook, report, result, report_channels):
     """Write live statistics and every available configured KPI, preserving styles."""
     compiler = _Compiler(workbook, report, result, report_channels)
     compiler.write()
+    return compiler
 
 
 class _Compiler:
@@ -229,3 +230,38 @@ class _Compiler:
     def write(self):
         for name in self.kpis:
             self.scalar(name)
+
+    def write_autonomy(self, cell):
+        # Append after the agro formulas so their existing helper addresses stay stable.
+        self.column = self.sheet.max_column + 1
+        self.parameter_row = max(self.sheet.max_row, self.end) + 2
+        autonomy = self.result.battery_autonomy
+        write_formula(cell, self.autonomy_formula(autonomy), autonomy.display if autonomy.hours is None else autonomy.hours)
+        status = cell.offset(column=2)
+        write_formula(status, f'=IF(ISNUMBER({cell.coordinate}),"extrapolated","unavailable")',
+                      'unavailable' if autonomy.hours is None else 'extrapolated')
+
+    def autonomy_formula(self, autonomy):
+        channels = self.result.resolution.resolved
+        if (any(name not in channels for name in AUTONOMY_CHANNELS) or self.end < 6
+                or autonomy.inputs.battery_autonomy_cycle_scope == 'includes_loading_unloading'):
+            return '="N/A"'
+        energy_name, soc_name, time_name = AUTONOMY_CHANNELS
+        if (channels[energy_name].effective_unit != 'kWh' or channels[soc_name].effective_unit != '%'
+                or autonomy.time_unit not in TIME_UNITS_PER_MINUTE):
+            return '="N/A"'
+        energy, soc, time = (self.vector(name) for name in AUTONOMY_CHANNELS)
+        factor = self.parameter(autonomy.inputs.battery_autonomy_correction_factor,
+                                'Battery autonomy correction factor (Househam NQ4 divisor; physical meaning unspecified)')
+        # Use positions in the energy vector to pair both time and SOC to its valid endpoints.
+        first = f'MATCH(TRUE,INDEX(ISNUMBER({energy}),0),0)'
+        last = f'LOOKUP(2,1/ISNUMBER({energy}),ROW({energy})-ROW(INDEX({energy},1))+1)'
+        initial = f'INDEX({energy},{first})'
+        depletion = f'({initial}-INDEX({energy},{last}))'
+        elapsed = f'(INDEX({time},{last})-INDEX({time},{first}))/{TIME_UNITS_PER_MINUTE[autonomy.time_unit]}'
+        following = f'INDEX({time},2):INDEX({time},ROWS({time}))'
+        previous = f'INDEX({time},1):INDEX({time},ROWS({time})-1)'
+        guards = (f'COUNT({energy})>=2,MIN({energy})>=0,INDEX({soc},{first})=85,'
+                  f'COUNT({time})=ROWS({time}),SUMPRODUCT(--(({following})<=({previous})))=0,'
+                  f'{depletion}>0,ISNUMBER({factor}),{factor}>0')
+        return f'=IFERROR(IF(AND({guards}),{initial}*({elapsed})/({depletion}*60*{factor}),"N/A"),"N/A")'

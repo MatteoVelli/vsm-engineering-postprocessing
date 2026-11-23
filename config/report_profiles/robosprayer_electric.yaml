@@ -11,6 +11,7 @@ profile:
     agro_mass_source_provenance: 'Astauto tank-load simulation mapping: inferred equivalent remaining mass = -Fz/9.81; not a direct tank-mass measurement. Physical confirmation applies only to this explicitly configured tank-load source.'
     hitch_force_is_remaining_agro_mass: true
     agro_mass_confirmation_source: HitchRear_Force_Z_VehicleCoordinates
+    agro_mass_confirmation_sha256: 6960d3277860a8dc90acc0f30bddea2969bf9df218fe8687a1f286a2cc12f9f2
     agro_mass_provenance: 'Sergio, Astauto, 27 October 2026: for this tank-load simulation configuration, rear hitch Z force deliberately represents agrochemical tank loading/discharging, without a towed implement. Confirms intended simulation meaning only, not every sample, nominal tank capacity or independently validated sprayed quantity.'
   machine_configurations:
   - configuration_id: robosprayer_v5_3500kg

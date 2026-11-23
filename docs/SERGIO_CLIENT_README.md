@@ -1,7 +1,7 @@
 # ASTAUTO VSM Engineering Post-Processing - Sergio delivery
 
-Version 1.4.1 - 18 November 2026 (18.11.26)
-Package: VSM_Engineering_PostProcessing_v1.4.1_Sergio_Ready_18.11.26.zip
+Version 1.5.1, 2026-11-23
+Package: VSM_Engineering_PostProcessing_v1.5.1_2026-11-23_Sergio_Ready.zip
 
 ## Replace your previous installation
 
@@ -11,10 +11,10 @@ installation automatically.
 1. Close the old application browser tab and its launcher window.
 2. Back up simulation files, saved reports, custom configurations and motor
    inputs. Keep the old Tool/config and personal files for reference.
-3. Once your data are safe, rename the old installation folder as a backup, or
-   remove it yourself. Setup does not remove personal files.
+3. Keep the previous ZIP and installation folder as backups. Back up Tool/outputs,
+   including ui_runs, and any custom profiles, metadata YAML or reference inputs.
 4. Download and extract the complete ZIP into C:\VSM_PostProcessing\.
-   Open C:\VSM_PostProcessing\VSM_Sergio_v1.4.1\. The two BAT launchers must
+   Open C:\VSM_PostProcessing\VSM_Sergio_v1.5.1\. The two BAT launchers must
    remain beside the Tool folder. Do not run files from inside the ZIP.
 5. Use a fresh local folder outside OneDrive, SharePoint or other sync folders.
    Desktop and Documents may be synced by OneDrive. A short writable local path
@@ -63,6 +63,18 @@ ordinary Diesel traces use zero-based Distance [km]; torque maps retain RPM.
 The Diesel torque-map slide has a 0.25-inch gap between its two chart cards.
 Engineering values and approved Electric/Hybrid layouts remain unchanged.
 Editing Excel does not update PowerPoint; regenerate both from the tool.
+
+For tank Charge/Discharge Rate in L/m, open Advanced Configuration, enable
+Override automatically detected reporting information, and enter the tank
+material density in kg/L and its source. The kg/m result remains available
+while density is unknown. Positive signed rates indicate emptying and negative
+rates indicate filling. A configured volume or flow counter is shown as unsigned
+throughput. Harvester-specific force validation awaits a representative export.
+
+Check the version shown in the application is 1.5.1. Import a familiar VSM file,
+validate its mapped channels, generate both reports and open them. Existing v1.5.0
+reporting inputs remain compatible. Merge your own overrides into copies of the
+new defaults. The two new autonomy settings are optional.
 
 ## If setup or startup fails
 

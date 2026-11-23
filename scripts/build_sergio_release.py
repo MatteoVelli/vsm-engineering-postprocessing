@@ -7,19 +7,20 @@ packaged file is hashed so a working-tree release remains traceable.
 from __future__ import annotations
 
 import argparse
-from datetime import date
+from datetime import date, datetime
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
 from zipfile import ZipFile
+from zoneinfo import ZoneInfo
 
 from vsm_postprocessing.release_builder import _collect_client_files, _zip_write_bytes
 from vsm_postprocessing.version import __version__
 
 
-def build(root: Path, destination: Path, release_date: str, candidate: bool = False,
+def build(root: Path, destination: Path, release_date: str | None = None, candidate: bool = False,
           allow_uncommitted_source: bool = False, date_label: str | None = None):
     root = root.resolve()
     def git(*args):
@@ -27,16 +28,18 @@ def build(root: Path, destination: Path, release_date: str, candidate: bool = Fa
     source_changes = git('status', '--porcelain', '--untracked-files=all')
     if not candidate and not allow_uncommitted_source and source_changes:
         raise RuntimeError('Source has uncommitted changes; validate it and explicitly use --allow-uncommitted-source, or commit before packaging.')
-    name = f'VSM_Engineering_PostProcessing_v{__version__}_Sergio_Ready'
+    release_date = (date.fromisoformat(release_date) if release_date else
+                    datetime.now(ZoneInfo('Europe/Rome')).date()).isoformat()
+    suffix = 'Internal_RC' if candidate else 'Sergio_Ready'
+    name = f'VSM_Engineering_PostProcessing_v{__version__}_{release_date}_{suffix}'
     if date_label is not None:
         if date_label != date.fromisoformat(release_date).strftime('%d.%m.%y'):
             raise ValueError('Date label must match the release date in DD.MM.YY format.')
-        name += '_' + date_label
     # Keep real VSM basenames below Windows path limits in normal extraction paths.
     package_root = f'VSM_Sergio_v{__version__}'
     destination.mkdir(parents=True, exist_ok=True)
     archive_path = destination / (name + '.zip')
-    if archive_path.exists():
+    if any(path.exists() for path in (archive_path, archive_path.with_suffix('.sha256'), destination / 'build.json')):
         raise FileExistsError(f'Refusing to overwrite an existing release: {archive_path}')
     files, excluded = {}, []
     for source in _collect_client_files(root):
@@ -77,15 +80,17 @@ def build(root: Path, destination: Path, release_date: str, candidate: bool = Fa
     manifest = {
         'product': 'VSM Engineering Post-Processing', 'version': __version__,
         'release_date': release_date, 'package_root': package_root,
-        'date_label': date_label,
+        'date_label': release_date, 'date_timezone': 'Europe/Rome',
         'source_commit': git('rev-parse', 'HEAD'), 'source_tree': git('rev-parse', 'HEAD^{tree}'),
-        'source_state': ('validation candidate' if candidate else
-                         'validated working tree (uncommitted)' if source_changes else 'clean committed source'),
+        'source_state': ('working tree (uncommitted)' if source_changes else 'clean committed source'),
         'source_changes': source_changes.splitlines(),
         'allow_uncommitted_source': allow_uncommitted_source,
         'python_range': '>=3.11,<3.12', 'bootstrap_python': '3.11.9',
         'build_script_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         'client_reference_data_included': False, 'generated_reports_included': False,
+        'raw_simulation_csv_included': False,
+        'runtime_workbook_templates_with_historical_samples': sorted(
+            path for path in files if path.startswith('Tool/reference_files/') and path.endswith('.xlsx')),
         'validation_scope': 'See the accompanying release record for executed regression and extracted-package installation checks.',
         'excluded_development_files': excluded,
         'files': [{'path': p, 'size_bytes': len(d), 'sha256': hashlib.sha256(d).hexdigest()}
@@ -115,9 +120,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--project-root', type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument('--output-dir', type=Path, required=True)
-    parser.add_argument('--release-date', required=True, help='Release date, YYYY-MM-DD')
+    parser.add_argument('--release-date', help='Explicit date for reproducing a build. Defaults to today in Europe/Rome.')
     parser.add_argument('--candidate', action='store_true')
-    parser.add_argument('--date-label', help='Optional DD.MM.YY filename suffix matching --release-date.')
+    parser.add_argument('--date-label', help='Legacy DD.MM.YY cross-check. Filenames always use ISO dates.')
     parser.add_argument('--allow-uncommitted-source', action='store_true',
                         help='Package explicitly validated working-tree changes without creating a commit; record provenance and payload hashes.')
     args = parser.parse_args()

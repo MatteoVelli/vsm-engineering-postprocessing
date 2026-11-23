@@ -27,9 +27,11 @@ from openpyxl.utils import get_column_letter
 from openpyxl.utils.cell import quote_sheetname
 
 from .errors import ConfigurationError, ExcelReportError
+from .diesel_plot_axes import DISTANCE_AXIS
 from .motor_performance import MotorPerformanceCurve
 from .continuous_torque_reporting import ContinuousTorqueInputs, ContinuousTorqueAssessment, assess_continuous_torque
 from .diagnostics import Diagnostic, diagnostic_records
+from .battery import AUTONOMY_ID, AUTONOMY_LABEL
 from .excel_formulas import (FORMULA_OPERATIONS, profile_arithmetic_formula, profile_temporal_formula,
                              save_report_workbook, statistic_formula, write_formula)
 from .importer import ImportOptions, load_data_file
@@ -999,7 +1001,7 @@ def _write_profile_workbook(
     )
 
     statistics_sheet = workbook.create_sheet("Statistics")
-    _write_profile_statistics_sheet(
+    autonomy_cell = _write_profile_statistics_sheet(
         statistics_sheet, statistics_result,
         report_metadata=report_metadata,
         border=border, label_fill=label_fill, kpi_fill=kpi_fill, white_bold=white_bold,
@@ -1022,8 +1024,10 @@ def _write_profile_workbook(
                 cell.alignment = Alignment(wrap_text=True, vertical="top")
 
     from .profile_kpi_formulas import write_profile_kpi_formulas
-    write_profile_kpi_formulas(workbook, report, statistics_result, report_channels)
+    compiler = write_profile_kpi_formulas(workbook, report, statistics_result, report_channels)
     write_agro_statistics_formulas(workbook, statistics_result, report_metadata)
+    if autonomy_cell is not None:
+        compiler.write_autonomy(autonomy_cell)
     _write_torque_maps_sheet(workbook, plotting_result, excel_plot_ids)
 
     motor_record = None
@@ -1432,7 +1436,8 @@ def _write_profile_report_sheet(
         width = min(max(len(channel.display_name), 9), 16 if channel.kind != "math" else 18)
         sheet.column_dimensions[get_column_letter(col_index)].width = width
     for col_index in range(summary_start_col, summary_start_col + 42):
-        sheet.column_dimensions[get_column_letter(col_index)].width = 13
+        if sheet.cell(3, col_index).value != AUTONOMY_LABEL:
+            sheet.column_dimensions[get_column_letter(col_index)].width = 13
     sheet.row_dimensions[1].height = 24
     sheet.row_dimensions[2].height = 24
     sheet.row_dimensions[3].height = 42
@@ -1584,7 +1589,8 @@ def _write_profile_right_summary(
         if extra['metric_id'] == 'agro_capacity_observed_kg' and existing_capacity:
             continue
         value = extra['display'] if extra['metric_id'] == 'battery_mass_kg' else extra['value'] if extra['value'] is not None else 'N/A'
-        items.append({'metric_id': extra['metric_id'], 'label': _summary_label(extra['label'], extra['unit']),
+        label = extra['label'] if extra['metric_id'] == AUTONOMY_ID else _summary_label(extra['label'], extra['unit'])
+        items.append({'metric_id': extra['metric_id'], 'label': label,
                       'value': value, 'reference': reference, 'number_format': extra.get('number_format', 'General')})
     for offset, item in enumerate(items):
         col = start_col + offset
@@ -1592,6 +1598,35 @@ def _write_profile_right_summary(
         value = sheet.cell(start_row + 1, col)
         reference = item.get('reference') or bottom_results.get(item['metric_id']) or canonical_references[item['metric_id']]
         write_formula(value, "=" + reference, item["value"])
+        if item['metric_id'] == AUTONOMY_ID:
+            autonomy = statistics_result.battery_autonomy
+            label.comment = Comment('At generation: ' + extras[AUTONOMY_ID][0]['definition'], 'Astauto')
+            note = sheet.cell(start_row + 2, col, 'At generation: ' + ' '.join(
+                part for part in (autonomy.cycle_note, autonomy.warning) if part))
+            note.alignment = Alignment(horizontal='center', wrap_text=True)
+            if autonomy.reason:
+                value.comment = Comment('At generation: ' + autonomy.reason, 'Astauto')
+            sheet.column_dimensions[get_column_letter(col)].width = 55
+        elif item['metric_id'] == 'agro_discharge_rate_L_per_m':
+            inputs = report_metadata.reporting_inputs
+            hint, fallback = 'See Statistics', '"See Statistics"'
+            if not inputs.agro_volume_source and not inputs.agro_flow_source:
+                mass_row, mass_ref = extras['agro_mass_discharge_rate_kg_per_m']
+                fallback = f'IF(ISNUMBER({mass_ref}),"Check density (kg/L)",{fallback})'
+                if mass_row['value'] is not None:
+                    hint = 'Check density (kg/L)'
+            note = sheet.cell(start_row + 2, col)
+            write_formula(note, f'=IF(ISNUMBER({reference}),"",{fallback})', hint if item['value'] == 'N/A' else '')
+            note.alignment = Alignment(horizontal='center')
+        elif item['metric_id'] == 'agro_discharge_rate_kg_per_km':
+            name_ref = reference.replace("!C", "!B")
+            write_formula(label, f'={name_ref}&" [kg/km]"', item['label'])
+            note = sheet.cell(start_row + 2, col)
+            hint = ('See Statistics' if item['value'] == 'N/A' else
+                    'Mixed: net can cancel' if '(mixed)' in item['label'] else 'Per final distance counter')
+            write_formula(note, f'=IF(ISNUMBER({reference}),IF(RIGHT({name_ref},7)="(mixed)",'
+                                f'"Mixed: net can cancel","Per final distance counter"),"See Statistics")', hint)
+            note.alignment = Alignment(horizontal='center')
         label.fill = label_fill
         label.font = white_bold
         label.border = border
@@ -1602,7 +1637,8 @@ def _write_profile_right_summary(
         if 'number_format' in item:
             # New fields may extend beyond the template's pre-sized summary grid.
             dimension = sheet.column_dimensions[get_column_letter(col)]
-            dimension.width = max(dimension.width or 13, 18)
+            minimum_width = 28 if 'Charge/Discharge' in item['label'] or 'Volumetric Throughput' in item['label'] else 18
+            dimension.width = max(dimension.width or 13, minimum_width)
 
 
 def _profile_right_summary_items(statistics_result: ProfileStatisticsResult) -> list[dict[str, Any]]:
@@ -1769,6 +1805,13 @@ def _write_profile_plots_on_report_sheet(
             profile_definition, plotting_result.channels_by_semantic_name,
             plotting_result.values_by_semantic_name, plotting_result.sample_count,
         )
+        if definition.x_channel_id == DISTANCE_AXIS and DISTANCE_AXIS not in channel_columns:
+            # Keep the plotting-only interval distance off the raw/MATH table.
+            # The existing hidden-source binding preserves editable native XY charts.
+            channel_columns.update(_native_chart_source_columns(
+                sheet, [], {plot.plot_id: replace(definition, series=())},
+                plotting_result.values_by_semantic_name, _PROFILE_DATA_START_ROW,
+            ))
         needed = {definition.x_channel_id, *(series.channel_id for series in definition.series),
                   *(series.x_channel_id for series in definition.series if series.x_channel_id)}
         if not needed.issubset(channel_columns):
@@ -1949,7 +1992,7 @@ def _write_profile_statistics_sheet(
     label_fill: PatternFill,
     kpi_fill: PatternFill,
     white_bold: Font,
-) -> None:
+) -> Any:
     headers = [
         "Statistic ID",
         "Target",
@@ -2014,6 +2057,7 @@ def _write_profile_statistics_sheet(
         cell = sheet.cell(extra_start - 1, col, header)
         cell.fill, cell.font = kpi_fill, white_bold
     sheet.merge_cells(start_row=extra_start - 1, start_column=7, end_row=extra_start - 1, end_column=10)
+    autonomy_cell = None
     for row, item in enumerate(reporting_metric_rows(statistics_result, report_metadata), extra_start):
         value = item['display'] if item['metric_id'] == 'battery_mass_kg' else item['value'] if item['value'] is not None else 'N/A'
         for col, text in enumerate([item['metric_id'], item['label'], value, item['unit'], item['status'],
@@ -2022,11 +2066,16 @@ def _write_profile_statistics_sheet(
             cell.border = border
             cell.alignment = Alignment(wrap_text=True, vertical='top')
         sheet.cell(row, 3).number_format = item.get('number_format', 'General')
+        if item['metric_id'] == AUTONOMY_ID:
+            autonomy_cell = sheet.cell(row, 3)
+            sheet.cell(row, 7).value = 'At generation: ' + ' '.join(
+                part for part in (item['definition'], item['reason'], item['warning']) if part)
         sheet.merge_cells(start_row=row, start_column=7, end_row=row, end_column=10)
         sheet.row_dimensions[row].height = 84
     sheet.freeze_panes = "A2"
     for col in range(1, 11):
         sheet.column_dimensions[get_column_letter(col)].width = 22
+    return autonomy_cell
 
 
 def _write_profile_plots_sheet(
@@ -2260,7 +2309,7 @@ def _profile_template_comparison_rows(
         ),
         _comparison_row(
             "Agrochemical channel",
-            "Electric report agrochemical discharge/charge plots",
+            "Electric report agrochemical Charge/Discharge plots",
             "Profile semantic agrochemical channels retained",
             "PASS",
             "Inactive Electric values remain valid zero series and plotted accordingly.",

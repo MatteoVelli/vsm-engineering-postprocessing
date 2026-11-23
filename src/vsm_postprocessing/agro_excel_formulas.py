@@ -4,7 +4,7 @@ import math
 import numpy as np
 from openpyxl.utils import get_column_letter, quote_sheetname
 
-from .agro_reporting import reporting_metric_rows
+from .agro_reporting import NET_RATE_LABEL, reporting_metric_rows
 from .excel_formulas import write_formula
 
 
@@ -22,6 +22,7 @@ def write_agro_statistics_formulas(workbook, result, metadata):
         return result.dataset.values[:, result.dataset.channel_index(channel.channel_id)]
 
     mass_guard = None
+    direction_suffix = None
     binding = getattr(workbook, '_report_agro_source', {})
     if agro.mass_values is not None:
         mass = support.extent(binding['mass'])
@@ -46,19 +47,19 @@ def write_agro_statistics_formulas(workbook, result, metadata):
         distance_guard = (f'{support.complete(distance)},MIN({distance})>=0,{travelled}>0,'
                           f'{support.monotonic(distance)},{support.no_jump(distance, distance_values * scale)}')
         if mass_guard is not None:
+            mass_steps = support.no_jump(mass, agro.mass_values)
+            increasing = support.monotonic(mass)
+            decreasing = support.monotonic(mass, decreasing=True)
+            single_direction = f'OR({decreasing},{increasing})'
+            rate_guard = f'{mass_guard},MIN({mass})>=0,{distance_guard},{mass_steps}'
+            lost_mass = f'({support.at(mass, 5)}-{support.at(mass, support.end)})'
             # The net kg/km KPI deliberately uses the final counter rather than
             # travelled distance, and permits intermediate refills with warnings.
             if agro.net_mass_rate is not None:
                 final_distance = support.at(distance, support.end)
-                net_guard = (f'{mass_guard},MIN({mass})>=0,{support.complete(distance)},MIN({distance})>=0,'
-                             f'{support.monotonic(distance)},{final_distance}>0,'
-                             f'{support.at(mass,5)}>={support.at(mass,support.end)}')
-                formulas[agro.net_mass_rate.metric_id] = support.checked(net_guard,
-                    f'({support.at(mass,5)}-{support.at(mass,support.end)})/({final_distance}/1000)')
-            mass_steps = support.no_jump(mass, agro.mass_values)
-            diagnostic_guard = (f'{mass_guard},MIN({mass})>=0,{distance_guard},'
-                                f'{support.monotonic(mass, decreasing=True)},{mass_steps}')
-            lost_mass = f'({support.at(mass, 5)}-{support.at(mass, support.end)})'
+                formulas[agro.net_mass_rate.metric_id] = support.checked(rate_guard, f'{lost_mass}/({final_distance}/1000)')
+                direction_suffix = f'IF({decreasing},"",IF({increasing}," (filling)"," (mixed)"))'
+            diagnostic_guard = f'{rate_guard},{single_direction}'
             formulas[agro.mass_rate.metric_id] = support.checked(diagnostic_guard, f'{lost_mass}/{travelled}')
             if not metadata.reporting_inputs.agro_volume_source and not metadata.reporting_inputs.agro_flow_source:
                 density = support.parameter(metadata.reporting_inputs.density_kg_per_L,
@@ -97,6 +98,10 @@ def write_agro_statistics_formulas(workbook, result, metadata):
             metric = by_id[item['metric_id']]
             write_formula(workbook['Statistics'].cell(row, 3), formulas[metric.metric_id],
                           metric.value if metric.value is not None else 'N/A')
+            if metric is agro.net_mass_rate and direction_suffix is not None:
+                write_formula(workbook['Statistics'].cell(row, 2),
+                              f'="{NET_RATE_LABEL}"&IF(ISNUMBER(C{row}),{direction_suffix},"")',
+                              metric.label)
 
 
 class _Support:
@@ -151,7 +156,7 @@ class _Support:
 
     def no_jump(self, extent, values):
         # MEDIAN ignores text blanks. Only nonzero absolute steps participate,
-        # exactly like calculate_agro_kpis.jump(), without array-entered formulas.
+        # exactly like has_discontinuity(), without array-entered formulas.
         column = self.column
         self.column += 1
         self.sheet.cell(3, column, 'Agro nonzero absolute steps: ' + extent)

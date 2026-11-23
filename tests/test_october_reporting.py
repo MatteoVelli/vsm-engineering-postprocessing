@@ -135,8 +135,13 @@ def test_diesel_corrections_and_other_profile_naming_scope(report):
             sheet, (col, first, _, last) = range_to_tuple(series.yVal.numRef.f)
             assert sheet == main.title and col == columns[name]
             assert (first, last) == (5, report.sample_count + 4)
-            _, (xcol, xfirst, _, xlast) = range_to_tuple(series.xVal.numRef.f)
-            assert xcol == columns["distance_km"] and (xfirst, xlast) == (first, last)
+            xsheet, (xcol, xfirst, _, xlast) = range_to_tuple(series.xVal.numRef.f)
+            assert xsheet == "Chart Data" and xcol == 1 and (xfirst, xlast) == (first, last)
+            distance = report.plotting_result.values_by_semantic_name["track_distance"]
+            np.testing.assert_allclose(
+                [book[xsheet].cell(row, xcol).value for row in range(xfirst, xlast + 1)],
+                (distance - distance[0]) / 1000,
+            )
         assert chart.legend.position == "b" and chart.legend.overlay is False
         index = titles.index("Auxiliary Power")
         assert (chart.anchor._from.col, chart.anchor._from.row) == (report.report_channel_count + 1 + index % 2 * 8,

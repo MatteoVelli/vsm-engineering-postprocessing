@@ -265,15 +265,15 @@ plots:
 
   - plot_id: report_agrochemical_discharge_vs_distance
     reference_chart_number: 11
-    title: Agrochemical Discharge vs Distance
+    title: Remaining Agrochemical Mass vs Distance
     x_channel_id: distance__col_007
     x_label: Distance [km]
-    primary_y_label: Agrochemical Discharge [kg]
+    primary_y_label: Remaining Agrochemical Mass [kg]
     output_filename: report_11_agrochemical_discharge_vs_distance.png
     series:
       - channel_id: agrochemical_discharge__col_038
         axis: primary
-        label: Agrochemical Discharge
+        label: Remaining Agrochemical Mass
 
   - plot_id: report_battery_energy_time_based
     reference_chart_number: 12
@@ -373,16 +373,16 @@ plots:
 
   - plot_id: report_agrochemical_discharge_and_charge_vs_time
     reference_chart_number: 20
-    title: Agrochemical Discharge and Battery SOC vs Time
+    title: Remaining Agrochemical Mass and Battery SOC vs Time
     x_channel_id: time__col_002
     x_label: Time [min]
-    primary_y_label: Agrochemical Discharge [kg]
+    primary_y_label: Remaining Agrochemical Mass [kg]
     secondary_y_label: Battery SOC [%]
     output_filename: report_20_agrochemical_discharge_and_charge_vs_time.png
     series:
       - channel_id: agrochemical_discharge__col_038
         axis: primary
-        label: Agrochemical Discharge
+        label: Remaining Agrochemical Mass
       - channel_id: electricsystem_battery_soc__col_018
         axis: secondary
         label: Battery SOC

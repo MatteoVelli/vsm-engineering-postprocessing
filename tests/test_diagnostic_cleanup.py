@@ -35,7 +35,7 @@ def test_diagnostic_policy_survives_existing_text_json_copy_and_session_consumer
 
 
 @pytest.mark.parametrize('kind', ['electric', 'hybrid', 'diesel'])
-def test_explicit_astauto_tank_mapping_is_confirmed_independent_of_machine_name(kind):
+def test_unknown_machine_force_mapping_stays_assumed(kind):
     profile, data = profile_for(kind), dataset_for(kind, (0, 1, 2, 3))
     data.values[:, data.channel_index('agrochemical_discharge_force')] = -9.81 * np.array([100, 80, 60, 40])
     stats = calculate_profile_statistics(data, profile)
@@ -44,10 +44,10 @@ def test_explicit_astauto_tank_mapping_is_confirmed_independent_of_machine_name(
         agro = calculate_reporting_kpis(stats, metadata)
         assert metadata.configuration_detection == 'unmatched'
         assert not visible_diagnostics(metadata.warnings)
-        assert agro.capacity.interpretation_status == 'user_confirmed'
+        assert agro.capacity.interpretation_status == 'assumed'
         assert agro.capacity.status == 'inferred'
-        assert agro.trace['mass_source']['confirmation_applied']
-        assert '27 October 2026' in agro.trace['mass_source']['physical_validation_provenance']
+        assert not agro.trace['mass_source']['confirmation_applied']
+        assert agro.trace['mass_source']['physical_validation_provenance'] is None
         assert agro.capacity.value == pytest.approx(100)
         assert not any(diagnostic_records([m])[0]['code'] == 'force_interpretation_unconfirmed'
                        for m in visible_diagnostics(agro.trace['warnings']))
@@ -57,6 +57,7 @@ def test_explicit_astauto_tank_mapping_is_confirmed_independent_of_machine_name(
 @pytest.mark.parametrize('mode', ['different_source', 'unconfirmed_profile', 'missing_authority'])
 def test_physical_confirmation_does_not_leak_to_unapproved_sources_or_configurations(mode):
     profile, data = profile_for('electric'), dataset_for('electric', (0, 1, 2))
+    data.quality = replace(data.quality, source_sha256=profile.metadata.reporting_inputs.agro_mass_confirmation_sha256)
     if mode == 'different_source':
         index = data.channel_index('agrochemical_discharge_force')
         data.channels[index] = replace(data.channels[index], source_name='Different vertical force')
@@ -73,6 +74,17 @@ def test_physical_confirmation_does_not_leak_to_unapproved_sources_or_configurat
     assert agro.capacity.interpretation_status == 'assumed'
     assert any(getattr(d, 'code', '') == 'force_interpretation_unconfirmed'
                and d.severity == 'info' and not d.user_visible for d in agro.trace['warnings'])
+
+
+def test_cornwall_force_confirmation_uses_imported_digest():
+    profile, data = profile_for('electric'), dataset_for('electric', (0, 1, 2))
+    digest = profile.metadata.reporting_inputs.agro_mass_confirmation_sha256
+    assert digest
+    data.quality = replace(data.quality, source_sha256=digest)
+    agro = calculate_reporting_kpis(calculate_profile_statistics(data, profile),
+                                   resolve_report_metadata('Renamed source.csv', profile))
+    assert agro.capacity.interpretation_status == 'user_confirmed'
+    assert agro.trace['mass_source']['confirmation_applied']
 
 
 @pytest.mark.parametrize('values,reason', [([100, -5, -10], 'negative'),
@@ -127,23 +139,23 @@ def test_quiet_resolved_notifications_retain_cross_format_provenance_and_real_wa
     manifest = json.loads(result.excel_result.manifest_path.read_text())
     codes = {d['code']: d for d in manifest['diagnostic_records']}
     assert not codes['machine_identity_unmatched']['user_visible']
-    assert not codes['simulation_mass_interpretation']['user_visible']
+    assert not codes['force_interpretation_unconfirmed']['user_visible']
     assert manifest['configuration_detection'] == 'unmatched'
-    assert manifest['agro_reporting']['capacity']['interpretation_status'] == 'user_confirmed'
+    assert manifest['agro_reporting']['capacity']['interpretation_status'] == 'assumed'
     powerpoint_manifest = json.loads(result.powerpoint_result.manifest_path.read_text())
     assert powerpoint_manifest['diagnostic_records'] == manifest['diagnostic_records']
     book = load_workbook(result.report_path, read_only=True)
     try:
         fields = {r[0]: r[1] for r in book['Metadata'].iter_rows(values_only=True) if r[0]}
         assert any(d['code'] == 'machine_identity_unmatched' for d in json.loads(fields['Diagnostics']))
-        assert '27 October 2026' in fields['Agro reporting diagnostics']
+        assert json.loads(fields['Agro reporting diagnostics'])['trace']['mass_source']['confirmation_applied'] is False
     finally:
         book.close()
     deck = Presentation(result.presentation_path)
     for slide in deck.slides:
         notes = json.loads(slide.notes_slide.notes_text_frame.text)
-        assert notes['agro_reporting']['capacity']['interpretation_status'] == 'user_confirmed'
-        assert '27 October 2026' in notes['reporting_inputs']['agro_mass_provenance']
+        assert notes['agro_reporting']['capacity']['interpretation_status'] == 'assumed'
+        assert notes['agro_reporting']['trace']['physical_interpretation_provenance'] is None
         assert not any('identity unmatched' in s.text for s in slide.shapes if s.has_text_frame)
 
 

@@ -301,6 +301,24 @@ def test_powerpoint_maps_precede_summary_and_preserve_numbering(map_report):
     assert (caption.left, caption.top, caption.width, caption.height) == (reference.left, reference.top, reference.width, reference.height)
     images = [s for s in slide.shapes if s.shape_type == 13 and s.top > 2*914400]
     assert len(images) == 2 and images[0].left+images[0].width < images[1].left
+    if kind == "diesel":
+        from pptx.util import Inches
+        from test_plot_background_cards import assert_style
+        cards = [s for s in slide.shapes if s.shape_type == 1 and s.top > Inches(2)]
+        assert len(cards) == 2
+        left, right = sorted(cards, key=lambda s: s.left)
+        assert right.left - (left.left + left.width) == Inches(.25)
+        assert left.width == right.width == Inches(6.06)
+        assert left.left == Inches(.48)
+        assert abs(prs.slide_width - (right.left + right.width) - left.left) < Inches(.004)
+        assert (left.top, left.height) == (right.top, right.height)
+        for card, image in zip((left, right), images):
+            assert_style(card)
+            assert image.left - card.left == Inches(.12)
+            assert image.top - card.top == Inches(.12)
+            assert card.left + card.width - image.left - image.width == Inches(.12)
+            assert card.top + card.height - image.top - image.height == Inches(.12)
+            assert image.crop_left == image.crop_right == image.crop_top == image.crop_bottom == 0
     assert caption.top+caption.height < min(s.top for s in images)
     rendered = {p.plot_id: p for p in report.plotting_result.rendered_plots}
     notes = json.loads(slide.notes_slide.notes_text_frame.text)

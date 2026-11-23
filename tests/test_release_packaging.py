@@ -26,7 +26,7 @@ def test_release_version_metadata_is_consistent() -> None:
     with (PROJECT_ROOT / "pyproject.toml").open("rb") as handle:
         pyproject = tomllib.load(handle)
     assert pyproject["project"]["version"] == vsm_postprocessing.__version__
-    assert vsm_postprocessing.__version__ == "1.4.1"
+    assert vsm_postprocessing.__version__ == "1.5.1"
 
 
 def test_client_release_excludes_private_and_development_artifacts(tmp_path: Path) -> None:
@@ -185,21 +185,21 @@ def sergio_builder(tmp_path, monkeypatch):
     return module, root
 
 
-@pytest.mark.parametrize('date_label,suffix', [(None, ''), ('18.11.26', '_18.11.26')])
-def test_sergio_date_label_preserves_version_layout_and_required_import_files(sergio_builder, tmp_path, date_label, suffix):
+@pytest.mark.parametrize('date_label', [None, '20.11.26'])
+def test_sergio_date_label_preserves_version_layout_and_required_import_files(sergio_builder, tmp_path, date_label):
     module, root = sergio_builder
-    result = module.build(root, tmp_path / 'stage', '2026-11-18', date_label=date_label)
-    assert Path(result['archive']).name == f'VSM_Engineering_PostProcessing_v1.4.1_Sergio_Ready{suffix}.zip'
+    result = module.build(root, tmp_path / 'stage', '2026-11-20', date_label=date_label)
+    assert Path(result['archive']).name == 'VSM_Engineering_PostProcessing_v1.5.1_2026-11-20_Sergio_Ready.zip'
     with ZipFile(result['archive']) as archive:
-        manifest = json.loads(archive.read('VSM_Sergio_v1.4.1/RELEASE_MANIFEST.json'))
-        assert manifest['date_label'] == date_label and manifest['version'] == '1.4.1'
-        assert 'VSM_Sergio_v1.4.1/Tool/docs/MOTOR_TORQUE_EXCEL_IMPORT.md' in archive.namelist()
+        manifest = json.loads(archive.read('VSM_Sergio_v1.5.1/RELEASE_MANIFEST.json'))
+        assert manifest['date_label'] == '2026-11-20' and manifest['version'] == '1.5.1'
+        assert 'VSM_Sergio_v1.5.1/Tool/docs/MOTOR_TORQUE_EXCEL_IMPORT.md' in archive.namelist()
     with pytest.raises(FileExistsError):
-        module.build(root, tmp_path / 'stage', '2026-11-18', date_label=date_label)
+        module.build(root, tmp_path / 'stage', '2026-11-20', date_label=date_label)
 
 
 @pytest.mark.parametrize('date_label', ['181126', '19.11.26', '../release'])
 def test_sergio_date_label_must_match_release_date(sergio_builder, tmp_path, date_label):
     module, root = sergio_builder
     with pytest.raises(ValueError, match='DD.MM.YY'):
-        module.build(root, tmp_path / 'stage', '2026-11-18', date_label=date_label)
+        module.build(root, tmp_path / 'stage', '2026-11-20', date_label=date_label)

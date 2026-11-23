@@ -59,7 +59,8 @@ def _summary(sheet, report):
 
 
 def test_reference_workbook_selection_and_units(diesel_report, workbook):
-    assert workbook.sheetnames == ["Full Size Sprayer Diesel", "Rename From VSM to Astauto", "Metadata", "Statistics", "Formula Support"]
+    assert workbook.sheetnames == ["Full Size Sprayer Diesel", "Rename From VSM to Astauto", "Metadata", "Chart Data", "Statistics", "Formula Support"]
+    assert workbook["Chart Data"].sheet_state == "hidden"
     assert workbook["Metadata"].sheet_state == "hidden"
     assert workbook["Formula Support"].sheet_state == "hidden"
     assert diesel_report.sample_count == 223 and diesel_report.report_channel_count == 66
@@ -92,8 +93,8 @@ def test_reference_executive_values_match_d1(diesel_report, workbook):
         "Average Fuel Flow [l/h]": 15.277633288513513, "Maximum Fuel Flow [l/h]": 41.4741,
     }
     assert {key: values[key] for key in expected} == pytest.approx(expected, rel=1e-12)
-    assert values.keys() == expected.keys() | {'Agro Capacity [kg]', 'Agro Discharge Rate [L/m]', 'Agro Mass Discharge Diagnostic [kg/m]', 'Agro Discharge Rate [kg/km]'}
-    assert values['Agro Capacity [kg]'] == values['Agro Discharge Rate [L/m]'] == 'N/A'
+    assert values.keys() == expected.keys() | {'Agro Capacity [kg]', 'Agro Charge/Discharge Rate [L/m]', 'Agro Charge/Discharge Rate [kg/m]', 'Net Agro Charge/Discharge Rate [kg/km]'}
+    assert values['Agro Capacity [kg]'] == values['Agro Charge/Discharge Rate [L/m]'] == 'N/A'
     assert not any(word in label.lower() for label in values for word in ["battery", "edu", "economy"])
 
 
@@ -120,20 +121,25 @@ def test_native_chart_series_units_and_signed_axes(diesel_report, workbook, inde
     sheet = workbook.worksheets[0]
     chart = sheet._charts[index]
     assert _title(chart.title) == title
-    assert _title(chart.x_axis.title) == "Time [s]"
+    assert _title(chart.x_axis.title) == "Distance [km]"
     assert [_title(component.y_axis.title) for component in chart._charts] == units
     series = [series for component in chart._charts for series in component.series]
     assert len(series) == len(channels)
     for item, channel in zip(series, channels):
         col = get_column_letter(_columns(diesel_report)[channel])
         assert item.yVal.numRef.f == f"'{sheet.title}'!${col}$5:${col}$227"
-        assert item.xVal.numRef.f == f"'{sheet.title}'!$A$5:$A$227"
+        assert item.xVal.numRef.f == "'Chart Data'!$A$5:$A$227"
+        np.testing.assert_allclose(
+            [workbook['Chart Data'].cell(row, 1).value for row in range(5, 228)],
+            (diesel_report.plotting_result.values_by_semantic_name['track_distance']
+             - diesel_report.plotting_result.values_by_semantic_name['track_distance'][0]) / 1000,
+        )
         assert item.graphicalProperties.line.width == 31750
     for component in chart._charts:
         assert component.y_axis.delete is False and component.y_axis.tickLblPos == "nextTo"
         assert component.y_axis.majorUnit > 0
         assert component.y_axis.numFmt.sourceLinked is False
-        assert component.x_axis.scaling.min <= 0 and component.x_axis.scaling.max >= 222
+        assert component.x_axis.scaling.min <= 0 and component.x_axis.scaling.max >= .999242
         for series in component.series:
             _, (col, first, _, last) = range_to_tuple(series.yVal.numRef.f)
             data = [sheet.cell(row, col).value for row in range(first, last + 1)]

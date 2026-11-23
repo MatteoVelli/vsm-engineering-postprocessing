@@ -1,13 +1,20 @@
 """Conservative agro reporting independent of the validated legacy KPI arrays."""
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 import math
 from typing import Any
 
 import numpy as np
 
 from .reporting_inputs import ReportingInputs
-from .agro_mass import resolve_mass_values
+from .battery import AUTONOMY_ID, AUTONOMY_LABEL
+from .agro_mass import has_discontinuity, mass_direction, resolve_mass_values
 from .diagnostics import Diagnostic
+
+
+RATE_LABEL = 'Agro Charge/Discharge Rate'
+NET_RATE_LABEL = 'Net ' + RATE_LABEL
+THROUGHPUT_LABEL = 'Agro Volumetric Throughput'
+SIGN_CONVENTION = 'Positive = discharging, negative = charging, zero = no net change.'
 
 
 @dataclass(frozen=True)
@@ -35,14 +42,14 @@ class AgroReport:
 
     @property
     def mass_rate(self):
-        return ReportingMetric('agro_mass_discharge_rate_kg_per_m', 'Agro Mass Discharge Diagnostic',
+        return ReportingMetric('agro_mass_discharge_rate_kg_per_m', RATE_LABEL,
                                self.trace.get('mass_rate_kg_per_m'), 'kg/m',
                                reason='' if self.trace.get('mass_rate_kg_per_m') is not None else (
-                                   self.capacity.reason or self.rate.reason or 'Selected mass/window does not support a monotonic mass-loss diagnostic; inspect quality and refill warnings'),
+                                   self.trace.get('mass_rate_reason') or self.capacity.reason or self.rate.reason or 'Check the remaining-mass source and travelled distance'),
                                source=self.capacity.source,
                                interpretation_status=self.capacity.interpretation_status,
                                quality_status=self.capacity.quality_status, provenance=self.capacity.provenance,
-                               definition='Initial minus final selected remaining mass / full-window travelled distance; not volumetric discharge',
+                               definition='(Initial - final remaining mass) / travelled distance. ' + SIGN_CONVENTION,
                                status=self.capacity.status if self.trace.get('mass_rate_kg_per_m') is not None else 'unavailable')
 
     def to_dict(self):
@@ -57,12 +64,12 @@ def calculate_net_mass_discharge_rate(mass_kg, mass_unit, distance, distance_uni
     Mass is already in kg; profile math owns the force conversion and gravity.
     """
     definition = '(initial_agro_mass_kg - final_agro_mass_kg) / final_distance_km'
-    metric = ReportingMetric('agro_discharge_rate_kg_per_km', 'Agro Discharge Rate',
-                             None, 'kg/km', definition=definition)
+    metric = ReportingMetric('agro_discharge_rate_kg_per_km', NET_RATE_LABEL,
+                             None, 'kg/km', definition=definition + '. ' + SIGN_CONVENTION)
     trace = {'definition': definition, 'warnings': []}
 
     def unavailable(reason):
-        trace['warnings'].append('Agro discharge rate unavailable: ' + reason)
+        trace['warnings'].append(RATE_LABEL + ' unavailable: ' + reason)
         return ReportingMetric(**{**asdict(metric), 'reason': reason}), trace
 
     if mass_kg is None:
@@ -81,20 +88,26 @@ def calculate_net_mass_discharge_rate(mass_kg, mass_unit, distance, distance_uni
     if np.any(d < 0) or np.any(np.diff(d) < 0):
         return unavailable('negative or nonmonotonic cumulative distance')
     final_km = float(d[-1]) / (1000 if distance_unit == 'm' else 1)
-    if final_km <= 0 or not math.isfinite(final_km):
-        return unavailable('positive finite final cumulative distance required')
+    if d[-1] <= d[0] or final_km <= 0 or not math.isfinite(final_km):
+        return unavailable('positive finite travelled distance required')
+    if has_discontinuity(d):
+        return unavailable('distance discontinuity: verify operating window')
+    if has_discontinuity(mass):
+        return unavailable('remaining-load discontinuity: verify operating window')
     if not np.isclose(d[0], 0, rtol=0, atol=1e-9):
         trace['warnings'].append('Cumulative distance does not start at zero; rate uses final cumulative distance as specified, not end-minus-start distance')
-    if np.any(np.diff(mass) > 0):
-        trace['warnings'].append('Remaining mass increases (possible refill); rate uses net start-minus-end mass, not cumulative discharge')
+    direction = mass_direction(mass)
+    if direction == 'mixed':
+        trace['warnings'].append('Mixed tank filling and emptying (possible refill). The net kg/km rate includes cancellation.')
+        metric = replace(metric, label=metric.label + ' (mixed)')
+    elif direction == 'charging':
+        metric = replace(metric, label=metric.label + ' (filling)')
     discharged = float(mass[0]) - float(mass[-1])
-    if discharged < 0:
-        return unavailable('final mass exceeds initial mass; net discharge is negative')
     rate = discharged / final_km
     if not math.isfinite(rate):
-        return unavailable('nonfinite net mass discharge rate')
+        return unavailable('nonfinite net mass transfer rate')
     trace.update(initial_mass_kg=float(mass[0]), final_mass_kg=float(mass[-1]),
-                 discharged_mass_kg=discharged, final_distance_km=final_km, sample_count=len(d))
+                 discharged_mass_kg=discharged, final_distance_km=final_km, sample_count=len(d), direction=direction)
     return ReportingMetric(**{**asdict(metric), 'value': rate, 'status': 'calculated',
                               'source': 'agrochemical_discharge [kg]; track_distance'}), trace
 
@@ -102,16 +115,19 @@ def calculate_net_mass_discharge_rate(mass_kg, mass_unit, distance, distance_uni
 def calculate_agro_kpis(distance, distance_unit, *, inputs: ReportingInputs,
                         force_N=None, force_unit=None, volume_L=None, volume_unit=None,
                         flow=None, flow_unit=None, time_s=None, time_unit='s',
-                         mass_kg=None, mass_unit=None, source_name=None):
-    trace = {'analysis_window': 'entire report sample window', 'sample_count': len(distance) if distance is not None else 0,
+                        mass_kg=None, mass_unit=None, source_name=None, source_sha256=None):
+    d = np.asarray(distance, dtype=float) if distance is not None else np.array([])
+    trace = {'analysis_window': 'entire report sample window', 'sample_count': d.size,
              'density_kg_per_L': inputs.density_kg_per_L, 'density_provenance': inputs.density_provenance,
              'method': None, 'status': 'unavailable', 'warnings': [], 'gravity_m_per_s2': 9.81,
              'nominal_tank_capacity': 'not specified; not inferred from the observed maximum'}
-    trace['physical_interpretation_provenance'] = inputs.agro_mass_provenance
     capacity = ReportingMetric('agro_capacity_observed_kg', 'Agro Capacity', None, 'kg',
                                'remaining-load source unavailable', definition='Observed maximum inferred remaining agrochemical mass; not nominal tank capacity')
-    rate = ReportingMetric('agro_discharge_rate_L_per_m', 'Agro Discharge Rate', None, 'L/m',
-                           definition='Discharged volume [L] / distance travelled [m], entire report window')
+    rate = ReportingMetric('agro_discharge_rate_L_per_m', RATE_LABEL, None, 'L/m',
+                           definition='Volume transferred [L] / travelled distance [m].')
+    if inputs.agro_volume_source or inputs.agro_flow_source:
+        rate = replace(rate, label=THROUGHPUT_LABEL,
+                       definition='Nonnegative volume recorded by the configured counter or flow / travelled distance. Direction comes from the source mapping and provenance.')
 
     def unavailable(reason):
         if reason not in trace['warnings']:
@@ -122,8 +138,10 @@ def calculate_agro_kpis(distance, distance_unit, *, inputs: ReportingInputs,
 
     # Resolve one explicitly mapped source, irrespective of machine identity.
     mass, mass_trace = resolve_mass_values(inputs, force=force_N, force_unit=force_unit,
-                                           mass=mass_kg, mass_unit=mass_unit, source_name=source_name)
+                                           mass=mass_kg, mass_unit=mass_unit, source_name=source_name,
+                                           source_sha256=source_sha256)
     trace['mass_source'] = mass_trace
+    trace['physical_interpretation_provenance'] = mass_trace['physical_validation_provenance']
     trace['gravity_m_per_s2'] = mass_trace['gravity_m_per_s2']
     trace['warnings'].extend(mass_trace['warnings'])
     trace['capacity_method'] = mass_trace['formula']
@@ -147,8 +165,7 @@ def calculate_agro_kpis(distance, distance_unit, *, inputs: ReportingInputs,
 
     if distance_unit not in {'m', 'km'}:
         return unavailable('distance unit mismatch (m or km required)')
-    d = np.asarray(distance, dtype=float) if distance is not None else np.array([])
-    if len(d) < 2 or not np.isfinite(d).all():
+    if d.ndim != 1 or len(d) < 2 or not np.isfinite(d).all():
         return unavailable('nonfinite or insufficient distance data')
     with np.errstate(over='ignore', invalid='ignore'):
         d = d * (1000 if distance_unit == 'km' else 1)
@@ -161,17 +178,18 @@ def calculate_agro_kpis(distance, distance_unit, *, inputs: ReportingInputs,
     if not np.isfinite(travelled) or travelled <= 0:
         return unavailable('positive finite travelled distance required')
 
-    # Reject isolated jumps over 20x the median increment (>=5 nonzero steps).
-    # This is a conservative quality screen, not a validated segmentation method.
-    def jump(values):
-        delta = np.abs(np.diff(values))
-        active = delta[delta > 0]
-        return len(active) >= 5 and bool(np.max(active) > 20 * np.median(active))
-
-    if jump(d):
+    if has_discontinuity(d):
         return unavailable('distance discontinuity: verify operating window')
-    if (mass is not None and not mass_problem and len(mass) == len(d)
-            and not np.any(np.diff(mass) > 0) and not jump(mass)):
+    if not mass_problem:
+        if mass is None or len(mass) != len(d):
+            mass_problem = 'remaining-mass channel missing or insufficient data'
+        elif mass_trace['direction'] == 'mixed':
+            mass_problem = 'mixed filling and emptying (possible refill); per-direction rates require separate operating windows'
+        elif has_discontinuity(mass):
+            mass_problem = 'remaining-load discontinuity: verify operating window'
+    if mass_problem:
+        trace['mass_rate_reason'] = mass_problem
+    else:
         discharged_mass = float(mass[0] - mass[-1])
         mass_rate = discharged_mass / travelled
         trace.update(initial_remaining_mass_kg=float(mass[0]), final_remaining_mass_kg=float(mass[-1]),
@@ -186,9 +204,9 @@ def calculate_agro_kpis(distance, distance_unit, *, inputs: ReportingInputs,
         if volume_L is None or volume_unit not in {'L', 'l'}:
             return unavailable('direct volume source missing or unit mismatch (L required)')
         v = np.asarray(volume_L, dtype=float)
-        if len(v) != len(d) or not np.isfinite(v).all() or np.any(v < 0):
+        if v.shape != d.shape or not np.isfinite(v).all() or np.any(v < 0):
             return unavailable('nonfinite, negative or insufficient direct volume data')
-        if np.any(np.diff(v) < 0) or jump(v):
+        if np.any(np.diff(v) < 0) or has_discontinuity(v):
             return unavailable('cumulative volume reset/nonmonotonic trace or discontinuity; validated segmentation required')
         volume = float(v[-1] - v[0])
     elif inputs.agro_flow_source:
@@ -198,31 +216,23 @@ def calculate_agro_kpis(distance, distance_unit, *, inputs: ReportingInputs,
             return unavailable('flow source requires trusted provenance and confirmed volumetric flow units')
         f = np.asarray(flow, dtype=float)
         t = np.asarray(time_s, dtype=float) if time_s is not None else np.array([])
-        if time_unit != 's' or len(t) != len(d) or len(f) != len(d) or not np.isfinite(t).all() or not np.isfinite(f).all() or np.any(f < 0) or np.any(np.diff(t) <= 0):
+        if time_unit != 's' or t.shape != d.shape or f.shape != d.shape or not np.isfinite(t).all() or not np.isfinite(f).all() or np.any(f < 0) or np.any(np.diff(t) <= 0):
             return unavailable('nonfinite/negative flow or invalid time window (strictly increasing seconds required)')
-        if jump(f):
+        if has_discontinuity(f):
             return unavailable('flow discontinuity: verify operating window')
         divisor = 60 if flow_unit.lower().endswith('/min') else 3600 if flow_unit.lower().endswith('/h') else 1
         volume = float(np.sum((f[1:] + f[:-1]) / 2 * np.diff(t)) / divisor)
     else:
         trace.update(method=mass_trace['policy'], source=source,
                      formula=mass_trace['formula'] + '; volume_L = (mass_first - mass_last) / density_kg_per_L')
+        rate = replace(rate, definition='Mass rate [kg/m] / material density [kg/L]. ' + SIGN_CONVENTION)
         if mass_problem:
             return unavailable(mass_problem)
-        if mass is None or len(mass) != len(d):
-            return unavailable('remaining-mass channel missing or insufficient data')
-        if np.any(np.diff(mass) > 0):
-            return unavailable('refill/loading event or increasing load: validated per-cycle segmentation required')
-        if jump(mass):
-            return unavailable('remaining-load discontinuity: verify operating window')
-        discharged_mass = float(mass[0] - mass[-1])
-        mass_rate = discharged_mass / travelled
-        trace.update(discharged_mass_kg=discharged_mass, mass_rate_kg_per_m=mass_rate if np.isfinite(mass_rate) else None)
         if inputs.density_kg_per_L is None:
-            return unavailable('density required (kg/L) for mass-to-volume conversion')
+            return unavailable('Material density required (kg/L). Enter the value and its source in Advanced Configuration to calculate L/m.')
         volume = discharged_mass / inputs.density_kg_per_L
-    if not np.isfinite(volume) or volume < 0 or not np.isfinite(volume / travelled):
-        return unavailable('nonfinite or negative discharge volume/rate')
+    if not np.isfinite(volume) or not np.isfinite(volume / travelled):
+        return unavailable('nonfinite transfer volume or rate')
     trace.update(discharged_volume_L=volume, status='available')
     rate = ReportingMetric(**{**asdict(rate), 'value': volume / travelled, 'source': trace['source'],
                               'status': capacity.status if trace['method'] in {'force_inference', 'direct_mass'} else 'confirmed',
@@ -267,8 +277,9 @@ def calculate_reporting_kpis(statistics_result, metadata):
         force_N=selected if inferred else None, force_unit=selected_unit if inferred else None,
         mass_kg=None if inferred else selected, mass_unit=None if inferred else selected_unit,
         volume_L=v, volume_unit=vu, flow=f, flow_unit=f_unit, time_s=t, time_unit=tu,
-        source_name=source_item.channel.source_name if source_item else source)
-    # The endpoint calculation itself is unchanged; only its source is unified.
+        source_name=source_item.channel.source_name if source_item else source,
+        source_sha256=dataset.quality.source_sha256)
+    # The legacy kg/km KPI uses the final distance counter, including on mixed runs.
     metric, net_trace = calculate_net_mass_discharge_rate(report.mass_values, 'kg', d, du)
     mass_trace = report.trace['mass_source']
     metric = ReportingMetric(**{**asdict(metric), 'source': report.capacity.source,
@@ -276,7 +287,7 @@ def calculate_reporting_kpis(statistics_result, metadata):
         'interpretation_status': report.capacity.interpretation_status,
         'quality_status': report.capacity.quality_status if metric.value is not None else 'unavailable',
         'provenance': report.capacity.provenance,
-        'definition': metric.definition + '; net mass loss, not cumulative sprayed mass; ' + mass_trace['assumption']})
+        'definition': metric.definition + ' Opposing transfers cancel. ' + mass_trace['assumption']})
     if metric.value is None and report.mass_values is None:
         metric = ReportingMetric(**{**asdict(metric), 'reason': report.capacity.reason})
     net_trace.update(mass_expression=mass_trace['formula'], source=report.capacity.source,
@@ -311,7 +322,7 @@ def calculate_reporting_kpis(statistics_result, metadata):
         'effective_unit': force_resolved.effective_unit,
         'semantic_mapping': force_resolved.definition.semantic_name,
         'physical_interpretation_supported': mass_trace['interpretation_status'] == 'user_confirmed',
-        'interpretation_provenance': inputs.agro_mass_provenance,
+        'interpretation_provenance': mass_trace['physical_validation_provenance'],
     } if force_resolved else None)
     for key, source in (('direct_volume', inputs.agro_volume_source), ('direct_flow', inputs.agro_flow_source)):
         if source:
@@ -344,10 +355,28 @@ def reporting_metric_rows(result, metadata):
                 display = (f'{metric.value:,.2f} {metric.unit}' if metric is result.reporting_agro.capacity
                            else f'{metric.value:.2f} {metric.unit}' if metric is result.reporting_agro.net_mass_rate
                            else f'{metric.value:.6g} {metric.unit}')
-            rows.append({**asdict(metric), 'ppt_label': metric.label.upper(),
+            ppt_label = metric.label.upper()
+            if metric is result.reporting_agro.net_mass_rate and metric.value is not None:
+                # Leave room for the direction qualifier on the existing KPI card.
+                if result.reporting_agro.trace['net_mass_discharge']['direction'] in {'charging', 'mixed'}:
+                    ppt_label = ppt_label.replace('NET AGRO ', 'NET ', 1)
+            rows.append({**asdict(metric), 'ppt_label': ppt_label,
                          'display': display,
                          'number_format': ('#,##0.00' if metric is result.reporting_agro.capacity or metric is result.reporting_agro.net_mass_rate else _rate_number_format(metric.value)),
                          'status': metric.status})
+    autonomy = result.battery_autonomy
+    if autonomy is not None:
+        definition = ('Initial stored energy at 85% SOC × elapsed minutes / '
+                      '(net depletion in kWh × 60 × correction factor). '
+                      f'Factor {autonomy.inputs.battery_autonomy_correction_factor:g} follows Househam NQ4. '
+                      'Its physical interpretation is unspecified. ' + autonomy.cycle_note)
+        if result.profile.metadata.powertrain == 'hybrid':
+            definition += ' Hybrid net depletion includes generator operation. Full-vehicle endurance is undetermined.'
+        rows.append({'metric_id': AUTONOMY_ID, 'label': AUTONOMY_LABEL, 'ppt_label': 'Battery Autonomy (85% Initial SOC)',
+                     'unit': 'h', 'value': autonomy.hours, 'display': autonomy.display, 'number_format': '0.00',
+                     'status': 'unavailable' if autonomy.hours is None else 'extrapolated',
+                     'source': 'Battery Energy, paired initial SOC and elapsed Track Time',
+                     'definition': definition, 'reason': autonomy.reason, 'warning': autonomy.warning})
     return rows
 
 

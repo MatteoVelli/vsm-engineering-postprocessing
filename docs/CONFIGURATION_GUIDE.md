@@ -212,12 +212,14 @@ as `user_provided`, and displays it in the seventh battery-system PowerPoint car
 Blank input displays N/A. No preset pack mass is inferred; Diesel needs no pack.
 An explicitly supplied status/provenance remains available through configuration.
 
-The primary agro discharge KPI is `agro_discharge_rate_kg_per_km`: initial minus
-final remaining mass [kg] divided by final cumulative distance [km]. It reuses the
-existing mass channel, with -force/9.81 for Electric/Hybrid and -force/9.80665 for
-Diesel. Existing kg sources are not converted again. It needs no density. Missing,
-invalid or nonphysical data produces N/A and a warning. A nonzero distance start
-or possible refill is warned about without changing the specified net formula.
+The Net Agro Charge/Discharge Rate (`agro_discharge_rate_kg_per_km`) divides
+initial minus final remaining mass [kg] by final cumulative distance [km].
+Positive values indicate emptying and negative values indicate filling. Mixed
+windows are labelled and retain their net result, including cancellation. The
+vehicle must travel a positive distance. A nonzero starting counter is flagged.
+The reporting mass policy uses either a mapped kg channel directly or the mapped
+force in N divided by −9.81. The separate legacy Diesel MATH channel retains its
+template gravity of 9.80665 m/s².
 Current templates are Electric 08, Hybrid 08 and Diesel 04. Semantic channel
 mapping and dynamic sample extents are retained; worksheet names do not determine
 powertrain. Legacy profiles remain available with their established templates.
@@ -227,10 +229,12 @@ provenance. The `agro_density_kg_per_L` public field and `density_kg_per_L` inte
 alias are compatible; supply only one. Density must be positive, finite and
 documented. Trusted cumulative chemical volume takes priority over integrated
 volumetric flow, then supported remaining mass with density. Fuel channels are
-not chemical volume sources. Missing density leaves the separate L/m diagnostic
-unavailable. Its existing refill, discontinuity and physical-data safeguards are
-unchanged. Agro Capacity is maximum observed inferred remaining mass, not nominal
-tank capacity. The accepted legacy Diesel diagnostic gravity difference is retained.
+not chemical volume sources. Direct volume and flow retain their configured
+positive transfer convention. For mass-derived rates, kg/m uses the change
+in remaining mass divided by end-minus-start distance in metres. L/m divides
+that result by density in kg/L. Missing density leaves kg/m available. Mixed
+mass trends or abrupt jumps suppress both per-metre mass-derived rates.
+Agro Capacity reports the maximum observed remaining mass from the selected source.
 Detailed source, status and warnings are in Statistics and report metadata.
 
 ### Motor torque and power (4 November 2026)
@@ -271,3 +275,36 @@ valid two-point curve. This data is motor reference capability, not VSM telemetr
 
 Energy KPI card titles receive `CONSUMPTION` only once. Values, units and
 calculations remain unchanged; stable card/slide IDs are recorded in the manifest.
+
+### Electric and Hybrid battery autonomy
+
+The report extrapolates the stored energy measured at 85% initial SOC using
+Sergio's Househam workbook, worksheet `RoboSprayer Electric`, cell `NQ4`.
+The calculation in hours is
+`initial_energy_kWh * elapsed_minutes / ((first_energy_kWh - last_energy_kWh) * 60 * battery_autonomy_correction_factor)`.
+The divisor defaults to 0.7. Its physical meaning is unspecified. The same
+Python result supplies the Excel formula cache and both PowerPoint pages.
+Excel recalculates the live formula on open. The Statistics sheet traces the
+summary value, and the Formula Support sheet records the correction factor.
+
+The initial SOC and both timestamps are paired with the first and last finite
+energy samples. Profile validation still applies to the source channels.
+A different starting SOC gives N/A because the available configurations do
+not establish stored energy at 85% for that cycle. A nominal pack rating
+alone does not establish the energy/SOC relationship.
+
+Set the following under `profile.reporting_inputs` or pass the same keys in
+run-specific reporting inputs. Scope applies to the supplied cycle.
+
+| Parameter | Meaning |
+| --- | --- |
+| `battery_autonomy_correction_factor` | Positive finite divisor. Default `0.7` from the client reference. |
+| `battery_autonomy_cycle_scope: unknown` | Default. Reports a recorded-cycle estimate and flags loading/unloading exclusion as unverified. |
+| `battery_autonomy_cycle_scope: operating_only` | Use for a source already restricted to operation. Its energy change and elapsed time cover the same interval. |
+| `battery_autonomy_cycle_scope: includes_loading_unloading` | Reports N/A. The existing profiles have no validated interval mapping for removing those phases. |
+
+For Hybrid the estimate uses net battery depletion with the generator operating
+as recorded. Fuel availability and generator endurance are outside this KPI.
+Constant or increasing stored energy gives N/A. The value appears on Executive
+Results (slide 3) and the agrochemical/battery page (slide 8), including its
+conditional auxiliary/tyre-energy layout.

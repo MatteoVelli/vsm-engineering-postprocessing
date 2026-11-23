@@ -42,6 +42,31 @@ def build_book(data, profile, inputs=None):
     return book, result.reporting_agro, cells
 
 
+@pytest.mark.parametrize('mass,direction,expected', [
+    ([120, 60, 0], 'discharging', 0.4),
+    ([0, 60, 120], 'charging', -0.4),
+    ([60, 60, 60], 'steady', 0.0),
+    ([60, 0, 60], 'mixed', None),
+])
+def test_signed_tank_rates_and_mixed_cancellation(mass, direction, expected):
+    data = dataset_for('electric', np.arange(3))
+    data.values[:, data.channel_index('track_distance')] = [0, 150, 300]
+    data.values[:, data.channel_index('agrochemical_discharge_force')] = -9.81 * np.array(mass)
+    _, agro, cells = build_book(data, profile_for('electric'),
+                                {'agro_density_kg_per_L': 1.25, 'density_provenance': 'Test material'})
+    assert agro.trace['mass_source']['direction'] == agro.trace['net_mass_discharge']['direction'] == direction
+    assert agro.net_mass_rate.value == pytest.approx((mass[0] - mass[-1]) / 0.3)
+    if direction == 'mixed':
+        assert agro.mass_rate.value is agro.rate.value is None
+        assert 'mixed' in agro.mass_rate.reason and 'mixed' in agro.rate.reason
+        assert 'mixed' in agro.net_mass_rate.label and any('cancellation' in w for w in agro.trace['warnings'])
+    else:
+        assert agro.mass_rate.value == pytest.approx(expected)
+        assert agro.rate.value == pytest.approx(expected / 1.25)
+    for metric in (agro.mass_rate, agro.rate):
+        assert 'OR(SUMPRODUCT' in cells[metric.metric_id].value
+
+
 @pytest.mark.parametrize('kind', ('electric', 'hybrid', 'diesel'))
 @pytest.mark.parametrize('count', (2, 7, 31))
 @pytest.mark.parametrize('source', ('direct_mass', 'force_inference'))
@@ -142,6 +167,12 @@ def test_unavailable_values_are_formulas_with_text_na_caches(tmp_path, problem):
             assert value == ('N/A' if metric.value is None else pytest.approx(metric.value))
         assert agro.rate.value is None
         assert agro.mass_rate.value is None if problem != 'no_density' else agro.mass_rate.value is not None
+        if problem in {'distance_jump', 'mass_jump'}:
+            assert agro.net_mass_rate.value is None and 'discontinuity' in agro.net_mass_rate.reason
+            assert cells[IDS[3]].value.count('MEDIAN(') == 2
+        if problem == 'refill':
+            assert book['Statistics'].cell(cells[IDS[3]].row, 2).data_type == 'f'
+            assert cached['Statistics'].cell(cells[IDS[3]].row, 2).value.endswith('(mixed)')
     finally:
         cached.close()
 
@@ -165,6 +196,7 @@ def test_existing_volumetric_modes_keep_their_actual_source(direct_mode, tmp_pat
         assert cached['Statistics'][cell.coordinate].value == ('N/A' if direct_mode == 'invalid_volume' else pytest.approx(.2))
         assert 'Agro Mass Source' not in cell.value
         assert agro.capacity.value is None
+        assert agro.rate.label == 'Agro Volumetric Throughput'
     finally:
         cached.close()
 

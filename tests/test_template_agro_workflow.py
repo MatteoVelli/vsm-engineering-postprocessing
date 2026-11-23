@@ -68,8 +68,8 @@ def test_unknown_simulation_automatically_uses_template_mapping(tmp_path, kind, 
     result = generate_profile_excel_report(csv_for(data, tmp_path / f'Unknown_Carrier_{load}_cycle_Z.csv'),
         profile_path(kind), tmp_path/'report', selection=ProfileReportSelection(plots=()))
     assert result.report_metadata.configuration_detection == 'unmatched'
-    assert result.report_metadata.reporting_inputs.hitch_force_is_remaining_agro_mass
-    assert result.statistics_result.reporting_agro.capacity.interpretation_status == 'user_confirmed'
+    assert result.report_metadata.reporting_inputs.agro_mass_source_policy == 'force_inference'
+    assert result.statistics_result.reporting_agro.capacity.interpretation_status == 'assumed'
     assert result.statistics_result.reporting_agro.capacity.value == pytest.approx(load)
     assert result.statistics_result.reporting_agro.capacity.status == 'inferred'
     assert result.statistics_result.reporting_agro.mass_rate.value == pytest.approx((load-51)/300)
@@ -175,8 +175,8 @@ st.session_state['settings'] = ui_app._render_reporting_metadata_inputs(st,ui_ap
     next(w for w in app.checkbox if w.label=='Override automatically detected reporting information').check().run()
     assert not any(w.label=='Agro mass source policy' for w in app.selectbox)
     assert not any('interpretation' in w.label for w in app.checkbox)
-    next(w for w in app.checkbox if w.label=='Specify agrochemical density [kg/L]').check().run()
-    next(w for w in app.text_input if w.label=='Agrochemical density [kg/L] (strictly positive)').set_value('1.2').run()
+    next(w for w in app.checkbox if w.label=='Specify tank material density [kg/L]').check().run()
+    next(w for w in app.text_input if w.label=='Tank material density [kg/L] (strictly positive)').set_value('1.2').run()
     next(w for w in app.text_input if w.label=='Density source / assumption').set_value('Explicit test fluid').run()
     assert app.session_state['settings']=={'density_kg_per_L':1.2,'density_provenance':'Explicit test fluid'}
     labels = [w.label for elements in (app.checkbox,app.selectbox,app.text_input) for w in elements]

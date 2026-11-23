@@ -18,6 +18,23 @@ from conftest import (
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_import_streamed_xlsx_without_dimension_metadata(tmp_path):
+    from openpyxl import Workbook
+    from vsm_postprocessing.errors import FileImportError
+    from vsm_postprocessing.importer import ImportOptions, load_data_file
+
+    path = tmp_path / 'streamed.xlsx'
+    book = Workbook(write_only=True)
+    sheet = book.create_sheet('VSM')
+    for row in [('Track_Time', 'Signal'), ('s', 'kW'), (0, 10), (1, 20)]:
+        sheet.append(row)
+    book.save(path)
+    assert load_data_file(path).values.tolist() == [[0, 10], [1, 20]]
+    assert load_data_file(path, ImportOptions(data_end_row=4)).quality.sample_count == 2
+    with pytest.raises(FileImportError, match='exceeds worksheet maximum'):
+        load_data_file(path, ImportOptions(data_end_row=5))
+
+
 def _write_pipeline_config(tmp_path: Path, *, input_inside_output: bool = False) -> Path:
     output_dir = tmp_path / "output"
     source_dir = output_dir if input_inside_output else tmp_path

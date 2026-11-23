@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -75,6 +75,10 @@ class PowerPointReportResult:
     config: PowerPointReportConfig
     statistics_result: StatisticsResult
     plotting_result: PlottingResult
+    supplemental_kpis: dict[str, tuple[str, ...]] = field(default_factory=dict)
+
+    def displayed_statistics(self, slide):
+        return (*slide.statistic_ids, *self.supplemental_kpis.get(slide.slide_id, ()))
 
     @property
     def sample_count(self) -> int:
@@ -90,11 +94,11 @@ class PowerPointReportResult:
 
     @property
     def statistic_count(self) -> int:
-        return len({sid for slide in self.config.slides for sid in slide.statistic_ids})
+        return len({sid for slide in self.config.slides for sid in self.displayed_statistics(slide)})
 
     @property
     def displayed_kpi_count(self) -> int:
-        return sum(len(slide.statistic_ids) for slide in self.config.slides)
+        return sum(len(self.displayed_statistics(slide)) for slide in self.config.slides)
 
 _ALLOWED_SLIDE_TYPES = {"cover", "overview", "summary", "kpi_grid", "plot_full", "plot_pair", "conclusion"}
 
@@ -648,7 +652,7 @@ def _plot_path(output_file: str, assets: Path) -> Path:
 
 
 def _write_metadata(result: PowerPointReportResult) -> None:
-    used_stats = sorted({sid for slide in result.config.slides for sid in slide.statistic_ids})
+    used_stats = sorted({sid for slide in result.config.slides for sid in result.displayed_statistics(slide)})
     used_plots = sorted({pid for slide in result.config.slides for pid in slide.plot_ids})
     plot_files = {
         item.plot_id: item.output_file
@@ -687,7 +691,7 @@ def _write_metadata(result: PowerPointReportResult) -> None:
                 "slide_type": slide.slide_type,
                 "title": slide.title,
                 "appendix": slide.appendix,
-                "statistics": list(slide.statistic_ids),
+                "statistics": list(result.displayed_statistics(slide)),
                 "plots": list(slide.plot_ids),
             }
             for slide in result.config.slides
@@ -712,7 +716,7 @@ def _write_metadata(result: PowerPointReportResult) -> None:
     for index, slide in enumerate(result.config.slides, start=1):
         lines.append(
             f"{index:02d}. {slide.slide_id} | {slide.slide_type} | "
-            f"statistics={len(slide.statistic_ids)} | plots={len(slide.plot_ids)}"
+            f"statistics={len(result.displayed_statistics(slide))} | plots={len(slide.plot_ids)}"
         )
     result.summary_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 

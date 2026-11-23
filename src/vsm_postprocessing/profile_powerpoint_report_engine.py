@@ -22,6 +22,7 @@ from pptx.oxml.xmlchemy import OxmlElement
 from pptx.oxml.ns import qn
 
 from .errors import PowerPointReportError
+from .battery import AUTONOMY_ID
 from .diagnostics import diagnostic_records, visible_diagnostics
 from .excel_report_engine import ProfileExcelReportResult, generate_profile_excel_report
 from .importer import ImportOptions
@@ -47,6 +48,8 @@ from .statistics_engine import (
 from .utils import source_report_filename, client_display_filename, normalize_display_unit, sha256_file
 from .version import __version__
 
+
+_AUTONOMY_SLIDES = {'executive_results', 'agrochemical_battery'}
 
 _PRESENTATION_SLIDE_ORDER = (
     "cover",
@@ -190,9 +193,7 @@ class ProfilePowerPointReportResult:
 
     @property
     def displayed_kpi_count(self) -> int:
-        assessment = self.excel_result.continuous_torque_assessment
-        from .continuous_torque_ppt import continuous_torque_cards
-        return self.powerpoint_result.displayed_kpi_count + (len(continuous_torque_cards(assessment)) if any(s.slide_id == 'torque_maps' for s in self.powerpoint_result.config.slides) else 0)
+        return self.powerpoint_result.displayed_kpi_count
 
 
 @dataclass(frozen=True)
@@ -651,6 +652,7 @@ def _build_template_profile_powerpoint_report(
         config=config,
         statistics_result=statistics_result,
         plotting_result=plotting_result,  # type: ignore[arg-type]
+        supplemental_kpis=_rendered_supplemental_kpis(prs, config),
     )
     _write_powerpoint_metadata(result)
     manifest = json.loads(result.manifest_path.read_text(encoding='utf-8'))
@@ -748,7 +750,7 @@ def _render_template_slide(
     if template_slide_number == 8 and not text_slots.body:
         agro = excel_result.statistics_result.reporting_agro
         net = agro.net_mass_rate if agro else None
-        warning = 'Agro discharge rate unavailable: ' + net.reason if net and net.value is None else None
+        warning = 'Agro Charge/Discharge Rate unavailable: ' + net.reason if net and net.value is None else None
         if warning:
             _add_text_box(slide, warning, Inches(.6), Inches(6.64), Inches(12.13), Inches(.30),
                           font_size=10, color=_ASTAUTO_MUTED, italic=True)
@@ -756,6 +758,36 @@ def _render_template_slide(
             _add_text_box(slide, '\n'.join(slide_def.body), Inches(.6), Inches(6.66), Inches(12.13), Inches(.24),
                           font_size=10.5, color=_ASTAUTO_MUTED, italic=True)
     _replace_drive_cycle_terminology(slide)
+    if AUTONOMY_ID in extra and slide_def.slide_id in _AUTONOMY_SLIDES:
+        metric = extra[AUTONOMY_ID]
+        label = metric['ppt_label']
+        if excel_result.profile.metadata.powertrain == 'hybrid':
+            label += ' from net depletion'
+        qualifier = metric['reason'] or excel_result.statistics_result.battery_autonomy.cycle_note
+        # Executive Results uses the dark template. The agro page uses the light template.
+        color = RGBColor.from_string('FFFFFF') if slide_def.slide_id == 'executive_results' else _ASTAUTO_NAVY
+        if metric['warning']:
+            qualifier = 'High sensitivity. ' + excel_result.statistics_result.battery_autonomy.cycle_note
+        shape = _add_text_box(slide, f"{label}: {metric['display']}    {qualifier}",
+                      Inches(.6), Inches(1.32), Inches(12.13), Inches(.33),
+                      font_size=11 if metric['warning'] else 13, color=color, bold=True)
+        shape.name = AUTONOMY_ID
+
+
+def _rendered_supplemental_kpis(prs, config):
+    """Count each inline autonomy field and each additional torque card once."""
+    result = {}
+    for slide, definition in zip(prs.slides, config.slides):
+        metrics = []
+        for shape in slide.shapes:
+            if shape.name == AUTONOMY_ID:
+                metrics.append(AUTONOMY_ID)
+            elif shape.name.startswith('Continuous torque ') and shape.name.endswith(' value'):
+                key = shape.name.removeprefix('Continuous torque ').removesuffix(' value')
+                metrics.append('continuous_torque_' + key)
+        if metrics:
+            result[definition.slide_id] = tuple(metrics)
+    return result
 
 
 _ENERGY_KPI_TITLES = {'TYRE TOTAL ENERGY', 'AUX ENERGY', 'TOTAL ENERGY'}
@@ -946,6 +978,7 @@ def _render_additional_plot_pair_slide(
     caption_element: Any = None,
     reference_slide: Any = None,
     torque_presentation: Any = None,
+    plot_gutter: int | None = None,
 ) -> None:
     reference_slide = reference_slide if reference_slide is not None else prs.slides[8]
     _apply_custom_astauto_background(slide, prs, reference_slide=reference_slide)
@@ -961,12 +994,24 @@ def _render_additional_plot_pair_slide(
         from .continuous_torque_ppt import add_continuous_torque_kpi
         torque_cards = add_continuous_torque_kpi(slide, excel_result.continuous_torque_assessment)
     # Other plot-pair slides retain their approved template positions.
+    margin = Inches(.12)
+    if plot_gutter is not None and len(pair_rects) == 2:
+        # Gutter is measured between card edges, including their image padding.
+        # Fit two equal cards inside the existing outer bounds; do not push a
+        # plot towards the slide edge or alter the image data/card styling.
+        outer_left = pair_rects[0][0] - margin
+        outer_right = pair_rects[1][0] + pair_rects[1][2] + margin
+        card_width = (outer_right - outer_left - plot_gutter) // 2
+        pair_rects = tuple(
+            (outer_left + index * (card_width + plot_gutter) + margin,
+             rect[1], card_width - 2 * margin, rect[3])
+            for index, rect in enumerate(pair_rects)
+        )
     definitions = excel_result.profile.plots_by_id()
     unavailable = {p.definition.plot_id: p.reason for p in excel_result.plotting_result.unavailable_plots}
     for index, plot_id in enumerate(slide_def.plot_ids):
         left, reference_top, width, height = pair_rects[index]
         top = reference_top if cards else Inches(2.4)
-        margin = Inches(.12)
         path = _plot_path_or_none(plot_id, plots_by_id, assets)
         if slide_def.slide_id == 'torque_maps' and torque_presentation is not None:
             chart = torque_presentation['charts'].get(plot_id, {})
@@ -1462,6 +1507,9 @@ def _write_machine_notes(prs, result, config, torque_presentation=None):
     """Replace template notes on every page with this run's provenance."""
     metrics = {s.statistic_id: s.to_dict() for s in _profile_statistics_as_powerpoint_statistics(result).statistics}
     for slide, definition in zip(prs.slides, config.slides):
+        displayed = list(definition.statistic_ids)
+        if AUTONOMY_ID in metrics and definition.slide_id in _AUTONOMY_SLIDES:
+            displayed.append(AUTONOMY_ID)
         slide.notes_slide.notes_text_frame.text = json.dumps({
             'machine_name': result.report_metadata.machine_name,
             'powertrain': result.report_metadata.powertrain_name,
@@ -1474,7 +1522,7 @@ def _write_machine_notes(prs, result, config, torque_presentation=None):
             'diagnostic_records': diagnostic_records(result.statistics_result.diagnostics),
             'reporting_inputs': asdict(result.report_metadata.reporting_inputs),
             'agro_reporting': result.statistics_result.reporting_agro.to_dict() if result.statistics_result.reporting_agro else None,
-            'statistics': {key: metrics[key] for key in definition.statistic_ids if key in metrics},
+            'statistics': {key: metrics[key] for key in displayed if key in metrics},
             'plots': list(definition.plot_ids),
             **({'continuous_torque': result.continuous_torque_assessment.summary()} if definition.slide_id == 'torque_maps' and result.continuous_torque_assessment is not None else {}),
             **({'torque_maps_presentation': torque_presentation} if definition.slide_id == 'torque_maps' and torque_presentation is not None else {}),

@@ -56,10 +56,10 @@ def test_latest_sources_without_manual_confirmation(kind,pattern,samples,expecte
     result = calculate_profile_statistics(load_data_file(source,ImportOptions(strict=False)),selected)
     assert result.dataset.quality.sample_count == samples
     metadata = resolve_report_metadata(source,selected)
-    assert metadata.reporting_inputs.hitch_force_is_remaining_agro_mass
-    assert '27 October 2026' in metadata.reporting_inputs.agro_mass_provenance
     assert metadata.reporting_inputs.agro_mass_source_policy == 'force_inference'
     agro = calculate_reporting_kpis(result,metadata)
+    assert agro.capacity.interpretation_status == 'assumed'
+    assert not agro.trace['mass_source']['confirmation_applied']
     assert agro.capacity.value > 0 and agro.capacity.status == 'inferred'
     assert 'not nominal' in agro.capacity.definition
     assert agro.rate.value is None and agro.rate.unit == 'L/m'

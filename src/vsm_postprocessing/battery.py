@@ -1,12 +1,89 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from typing import Sequence
 
 import numpy as np
 
+from .reporting_inputs import ReportingInputs
 
 SOC_FRACTION_EPSILON = 1e-9
+AUTONOMY_ID = 'battery_autonomy_85_h'
+AUTONOMY_LABEL = 'Autonomy (not counting loading/unloading time) [hours]'
+AUTONOMY_CHANNELS = ('electricsystem_battery_energy', 'electricsystem_battery_soc', 'track_time')
+TIME_UNITS_PER_MINUTE = {'s': 60, 'min': 1}
+
+
+@dataclass(frozen=True)
+class BatteryAutonomy:
+    hours: float | None
+    reason: str
+    inputs: ReportingInputs
+    time_unit: str | None
+    warning: str = ''
+
+    @property
+    def display(self):
+        return 'N/A' if self.hours is None else f'{self.hours:.2f} h'
+
+    @property
+    def cycle_note(self):
+        return {
+            'unknown': 'Recorded cycle. Loading/unloading exclusion unverified.',
+            'operating_only': 'Operating-only cycle (loading/unloading excluded).',
+            'includes_loading_unloading': 'Cycle includes loading/unloading without an interval mapping.',
+        }[self.inputs.battery_autonomy_cycle_scope]
+
+
+def calculate_battery_autonomy(energy, soc, time, *, energy_unit, soc_unit, time_unit,
+                               inputs: ReportingInputs, powertrain: str | None = None) -> BatteryAutonomy:
+    """Extrapolate measured energy at 85% SOC using the Househam NQ4 equation."""
+    def unavailable(reason):
+        return BatteryAutonomy(None, reason, inputs, time_unit)
+
+    if energy is None or soc is None or time is None:
+        missing = [name for name, data in zip(('battery energy', 'SOC', 'time'), (energy, soc, time)) if data is None]
+        return unavailable('Missing or unresolved channel: ' + ', '.join(missing))
+    if energy_unit != 'kWh' or soc_unit != '%' or time_unit not in TIME_UNITS_PER_MINUTE:
+        return unavailable(f'Expected kWh, % and s or min. Received {energy_unit}, {soc_unit}, {time_unit}.')
+    if inputs.battery_autonomy_cycle_scope == 'includes_loading_unloading':
+        return unavailable('Loading/unloading intervals cannot be separated from this cycle.')
+    try:
+        energy, soc, time = (np.asarray(v, dtype=float) for v in (energy, soc, time))
+    except (TypeError, ValueError, OverflowError):
+        return unavailable('Battery energy, SOC and timestamps must be numeric.')
+    if energy.ndim != 1 or energy.shape != soc.shape or energy.shape != time.shape or len(energy) < 2:
+        return unavailable('Need at least two aligned energy, SOC and time samples.')
+    if not np.isfinite(time).all() or not np.all(time[1:] > time[:-1]):
+        return unavailable('Timestamps must be finite and strictly increasing.')
+    valid = np.flatnonzero(np.isfinite(energy))
+    if valid.size < 2 or np.any(energy[valid] < 0):
+        return unavailable('Need two finite energy samples and nonnegative stored energy.')
+    first, last = valid[0], valid[-1]
+    # SOC and elapsed time must describe exactly the same endpoints as energy.
+    if not np.isfinite(soc[first]) or not 0 <= soc[first] <= 100:
+        return unavailable('Initial SOC missing or invalid at the first valid energy sample.')
+    if soc[first] != 85:
+        return unavailable(f'Initial SOC {soc[first]:g}% with no validated energy model for 85% SOC.')
+    depletion = float(energy[first]) - float(energy[last])
+    if depletion <= 0:
+        return unavailable('No positive net battery depletion over the cycle.')
+    elapsed_min = (float(time[last]) - float(time[first])) / TIME_UNITS_PER_MINUTE[time_unit]
+    denominator = depletion * 60 * inputs.battery_autonomy_correction_factor
+    if denominator == 0 or not math.isfinite(denominator):
+        return unavailable('Energy depletion and correction factor exceed the numerical range.')
+    hours = (float(energy[first]) * elapsed_min) / denominator
+    if not math.isfinite(hours) or hours <= 0:
+        return unavailable('Autonomy is outside the positive finite numerical range.')
+    warning = ''
+    # Condition number of endpoint subtraction. A gain of 10**3 costs at
+    # least three decimal digits of relative endpoint precision. This flags
+    # sensitivity without assuming sensor accuracy or imposing an energy cutoff.
+    if powertrain == 'hybrid' and (float(energy[first]) / depletion
+                                   + float(energy[last]) / depletion >= 10**3):
+        warning = 'High sensitivity to small changes in net battery depletion.'
+    return BatteryAutonomy(hours, '', inputs, time_unit, warning)
 
 
 def nominal_capacity_estimates_kwh(

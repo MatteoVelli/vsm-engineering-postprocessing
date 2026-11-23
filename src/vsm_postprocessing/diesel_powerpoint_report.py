@@ -19,6 +19,9 @@ from . import profile_powerpoint_report_engine as ppt
 from .diagnostics import visible_diagnostics
 
 
+_TORQUE_MAP_GUTTER = Inches(.25)
+
+
 # Template page, content type, title, subtitle. Metric/plot selections live in YAML.
 _SLIDES = {
     "cover": (1, "cover", None, "Deterministic Diesel simulation report"),
@@ -207,7 +210,8 @@ def build_diesel_powerpoint(
             slide.part.partname = partname
             ppt._render_additional_plot_pair_slide(slide, prs, definition, statistics, plots, assets,
                 config.footer, excel_result, pair_rects, slide_number=number, slide_count=len(config.slides),
-                caption_element=caption_element, reference_slide=original_slides[8])
+                caption_element=caption_element, reference_slide=original_slides[8],
+                plot_gutter=_TORQUE_MAP_GUTTER if definition.slide_id == "torque_maps" else None)
             continue
         page = _SLIDES[definition.slide_id][0]
         slide = original_slides[page - 1]
@@ -249,7 +253,7 @@ def build_diesel_powerpoint(
             text = ('Capacity: observed ' + agro.capacity.status + ' mass [kg]; not nominal tank capacity. See source policy and quality warnings.'
                     if agro and agro.capacity.value is not None else 'Agro mass unavailable: ' + (agro.capacity.reason if agro else 'source not configured'))
             if agro and agro.net_mass_rate and agro.net_mass_rate.value is None:
-                text += '\nAgro discharge rate unavailable: ' + agro.net_mass_rate.reason + '.'
+                text += '\nAgro Charge/Discharge Rate unavailable: ' + agro.net_mass_rate.reason + '.'
             _remove(shapes[37])
             ppt._add_text_box(slide, text, Inches(.6), Inches(6.32), Inches(12.13), Inches(.46), font_size=10, color=ppt.RGBColor.from_string('D8E4FF'))
         if page in (5, 6, 7, 8, 9):
@@ -304,6 +308,7 @@ def build_diesel_powerpoint(
         summary_path=Path(output_dir) / "powerpoint_report_summary.txt", plot_assets_dir=assets,
         config_path=config_path, config=config, statistics_result=statistics_result,
         plotting_result=excel_result.plotting_result,
+        supplemental_kpis=ppt._rendered_supplemental_kpis(prs, config),
     )
     ppt._write_powerpoint_metadata(result)
     path.with_name("diesel_template_reuse.json").write_text(json.dumps({

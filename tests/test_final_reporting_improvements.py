@@ -137,7 +137,7 @@ def test_current_diesel_thermal_charts_are_independent(tmp_path, monkeypatch, mo
             continue
         definition, values = captured[f"diesel_{name}"]
         np.testing.assert_array_equal(values, expected)
-        assert definition.x_channel_id == "track_time" and definition.x_label == "Time [s]"
+        assert definition.x_channel_id == "reporting_distance_km" and definition.x_label == "Distance [km]"
         assert definition.primary_y_label == "Temperature [°C]"
         assert len(definition.series) == 1 and definition.series[0].channel_id == name
         assert profile_for("diesel").raw_by_semantic_name()[name].source_name == source

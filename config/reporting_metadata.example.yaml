@@ -25,8 +25,8 @@ profile:
 # Manual overrides containing only battery_mass_kg receive status user_provided and
 # provenance Manual report input. Explicit confirmed/estimated status is retained
 # only when deliberately supplied with provenance. Diesel needs no battery input.
-# Net agro discharge in kg/km uses the selected reporting mass and final distance;
-# it does not require density. Density is only for the legacy volumetric diagnostic.
+# Net agro Charge/Discharge Rate in kg/km uses the selected reporting mass and final distance;
+# it does not require density. Density is used to convert kg/m to L/m.
 # Direct kg input: use agro_mass_source_policy: direct_mass and set agro_mass_source
 # to its exact raw CSV header or an explicitly configured raw semantic mapping.
 # Supply agro_mass_source_provenance for either policy. Missing/invalid configured

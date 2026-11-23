@@ -131,7 +131,7 @@ def resolve_report_metadata(
     # Mass mapping and physical confidence are source/report policies, never
     # automatic consequences of a filename's machine identity.
     for key in ('hitch_force_is_remaining_agro_mass', 'agro_mass_provenance',
-                'agro_mass_confirmation_source',
+                'agro_mass_confirmation_source', 'agro_mass_confirmation_sha256',
                 'agro_mass_source_policy', 'agro_mass_source', 'agro_mass_source_provenance'):
         automatic.pop(key, None)
     if matches:

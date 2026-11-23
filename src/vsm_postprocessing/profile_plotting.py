@@ -9,6 +9,7 @@ from typing import Any, Mapping
 import numpy as np
 
 from .errors import PlottingError
+from .diesel_plot_axes import resolve_diesel_plot_axes
 from .importer import ImportOptions, load_data_file
 from .models import ChannelInfo, ImportedDataset
 from .plotting_engine import (
@@ -114,6 +115,7 @@ def render_profile_plots(
         math_result = calculate_profile_math_channels(dataset, profile, resolution)
 
     channels_by_name, values_by_name = _build_semantic_maps(dataset, resolution, math_result)
+    profile = resolve_diesel_plot_axes(profile, channels_by_name, values_by_name, dataset.quality.sample_count)
     if reporting_agro is not None:
         # A reporting view, not a mutation of the validated legacy MATH arrays.
         name = 'reporting_agro_mass'

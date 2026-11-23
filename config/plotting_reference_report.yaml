@@ -165,15 +165,15 @@ plots:
 
   - plot_id: report_agrochemical_discharge_vs_distance
     reference_chart_number: 11
-    title: Agrochemical Discharge Vs Distance
+    title: Tank Load Force Vs Distance
     x_channel_id: distance__col_007
     x_label: Distance [km]
-    primary_y_label: Agrochemical Discharge [N]
+    primary_y_label: Tank Load Force [N]
     output_filename: 11_agrochemical_discharge_vs_distance.png
     series:
       - channel_id: agrochemical_discharge__col_037
         axis: primary
-        label: Agrochemical Discharge
+        label: Tank Load Force
 
   - plot_id: report_battery_energy_time_based
     reference_chart_number: 12
@@ -273,16 +273,16 @@ plots:
 
   - plot_id: report_agrochemical_discharge_and_charge_vs_time
     reference_chart_number: 20
-    title: Agrochemical Discharge & Charge Vs Time
+    title: Tank Load Force and Battery SOC Vs Time
     x_channel_id: time__col_002
     x_label: Time [min]
-    primary_y_label: Agrochemical Discharge [N]
+    primary_y_label: Tank Load Force [N]
     secondary_y_label: Battery SOC [%]
     output_filename: 20_agrochemical_discharge_and_charge_vs_time.png
     series:
       - channel_id: agrochemical_discharge__col_037
         axis: primary
-        label: Agrochemical Discharge
+        label: Tank Load Force
       - channel_id: battery_soc__col_018
         axis: secondary
         label: Battery SOC

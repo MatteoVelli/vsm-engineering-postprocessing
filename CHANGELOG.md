@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.5.1 - 2026-11-23 - Battery Autonomy
+
+- Add the 85% SOC autonomy estimate to Electric and Hybrid Excel reports and PowerPoint slides 3 and 8. Preserve the Househam equation and its 0.7 divisor.
+- Flag sensitive Hybrid net depletion. Report unavailable estimates with the input reason and qualify loading/unloading coverage.
+- Recalculate Excel status with the value. Count inline KPI placements in PowerPoint manifests and summaries.
+- Accept streamed XLSX inputs that omit optional worksheet dimensions, including when an explicit final data row is supplied.
+
+## 1.5.0 - 20 November 2026 - Tank charge and discharge
+
+- Report signed mass and volume rates. Use the supplied material density in kg/L for mass-to-volume conversion.
+- Apply the same discontinuity screens to net and per-metre tank rates. Refresh the Excel direction label on recalculation and identify directly measured volume or flow as unsigned throughput.
+- Restrict the automatic force-source confirmation to the verified Cornwall input. Harvester-specific validation awaits a representative export.
+- Deliver the Windows Python 3.11 client package as `VSM_Engineering_PostProcessing_v1.5.0_20.11.26.zip`.
+
 ## 1.4.1 - 18 November 2026 - Sergio motor Excel import
 
 - Add direct `.xlsx` motor torque-map upload for Electric and Hybrid, with worksheet selection, strict validation, paired RPM sorting, previews and a blank template. Clipboard use is no longer required; manual entry remains available.

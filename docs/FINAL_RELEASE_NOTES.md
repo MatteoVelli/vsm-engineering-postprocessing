@@ -1,6 +1,16 @@
-# Deterministic Release Notes - v1.4.1
+# Deterministic Release Notes - v1.5.1
 
-## Current Sergio release — 18 November 2026 (18.11.26)
+## Current Sergio release (2026-11-23)
+
+The package is `VSM_Engineering_PostProcessing_v1.5.1_2026-11-23_Sergio_Ready.zip`. Battery Autonomy uses measured stored energy at 85% SOC and elapsed time. Excel recalculates the estimate and status together. PowerPoint includes both placements in its KPI counts.
+
+## Previous Sergio release 1.5.0 (2026-11-20)
+
+Tank mass and mass-derived volume rates are positive for emptying and negative for filling. Excel displays the live mixed-operation qualifier, rejects discontinuous traces and explains when material density is needed. A directly configured cumulative volume or flow is reported as unsigned throughput. The legacy net kg/km KPI uses the final distance counter. Per-metre rates use distance travelled within the window.
+
+The Cornwall CSV has a confirmed simulation force interpretation scoped by source checksum. Other forces remain assumptions unless independently documented. Harvester-specific validation awaits a representative export. Runtime workbook templates contain historical worksheet samples. The delivery excludes raw simulation CSVs and generated validation reports.
+
+## Previous Sergio release — 18 November 2026 (18.11.26)
 
 Package: `VSM_Engineering_PostProcessing_v1.4.1_Sergio_Ready_18.11.26.zip`.
 Electric and Hybrid accept motor torque maps directly as `.xlsx` files in

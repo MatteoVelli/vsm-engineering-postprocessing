@@ -2,9 +2,9 @@
 
 Professional deterministic Python tool for VSM simulation/test post-processing and engineering reporting.
 
-## Current release: 1.4.1 (18 November 2026) - Sergio Excel motor import
+## Current release 1.5.1 (2026-11-23)
 
-The current delivery is `VSM_Engineering_PostProcessing_v1.4.1_Sergio_Ready_18.11.26.zip`.
+The current delivery is `VSM_Engineering_PostProcessing_v1.5.1_2026-11-23_Sergio_Ready.zip`.
 Install into a fresh short local folder such as `C:\VSM_PostProcessing\`, outside
 OneDrive. Preserve personal data before replacing an old installation; see the
 [client guide](docs/CLIENT_QUICK_START.md). Diesel ordinary temporal charts use
@@ -67,10 +67,11 @@ Electric and Hybrid report configuration includes an optional **Battery pack mas
 field. Enter a finite positive mass to display it as the seventh card on Battery &
 Electrical Energy System. Blank input displays N/A; no mass is inferred from the
 machine filename. Manual input is recorded as user-provided in report metadata.
-The Agro Discharge Rate card uses net initial-minus-final remaining chemical mass
-[kg] divided by final cumulative distance [km], without requiring chemical density.
-Nonzero distance starts and possible refills are reported in the diagnostics.
-The existing volumetric diagnostics remain available separately in Excel/metadata.
+The Net Agro Charge/Discharge Rate card uses initial minus final remaining tank
+mass [kg] divided by final cumulative distance [km]. Emptying is positive and
+filling is negative. Mixed runs are labelled because opposing transfers cancel.
+Excel also reports kg/m over the distance travelled. To convert that rate to
+L/m, enter the tank material density [kg/L] and its source in Advanced Configuration.
 
 Revised reports add measured gearbox torque and high-voltage auxiliaries,
 soil-resistance power/energy plots, configurable Diesel coolant temperature and
@@ -81,7 +82,7 @@ existing PowerPoint plot slots are selectable. See the
 [implementation and validation report](docs/SERGIO_2026_10_15_IMPLEMENTATION.md)
 for exact conventions, tests and unresolved upstream measurements.
 
-The October client update uses application version 1.4.1 and includes live formulas
+The current build includes live formulas
 for all applicable configured Excel KPIs. The existing Diesel thermal slide shows
 independent oil/water plots and four MIN/MAX cards; its compact Excel header is
 24 pt. Diesel and Electric use updated real VSM CSVs for release validation.

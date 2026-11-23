@@ -6,7 +6,7 @@ from typing import Any, Mapping
 
 import numpy as np
 
-from .battery import battery_capacity_reference
+from .battery import AUTONOMY_CHANNELS, BatteryAutonomy, battery_capacity_reference, calculate_battery_autonomy
 from .diagnostics import Diagnostic
 from .reporting_inputs import ReportingInputs
 from .errors import MathChannelError, StatisticsError
@@ -54,6 +54,7 @@ class UnavailableProfileKPI:
     definition: KPIDefinition
     missing_dependencies: tuple[str, ...]
     unavailable_dependencies: tuple[str, ...] = ()
+    reason: str = ''
 
 
 @dataclass(frozen=True)
@@ -90,6 +91,7 @@ class ProfileStatisticsResult:
     diagnostics: list[str] = field(default_factory=list)
     reporting_agro: AgroReport | None = None
     battery_capacity: dict[str, Any] = field(default_factory=dict)
+    battery_autonomy: BatteryAutonomy | None = None
 
     @property
     def configured_statistic_count(self) -> int:
@@ -322,6 +324,22 @@ def calculate_profile_statistics(
             definitions.append(definition)
         effective_profile = replace(profile, kpis=tuple(definitions))
     kpis, unavailable_kpis, kpi_order = _calculate_kpis(effective_profile, statistics, constants or {}, values_by_name)
+    diagnostics.extend(Diagnostic(item.reason, code='battery_range_unavailable')
+                       for item in unavailable_kpis if item.reason)
+
+    autonomy = None
+    if profile.metadata.powertrain in {'electric', 'hybrid'}:
+        energy, soc, time = AUTONOMY_CHANNELS
+        units = {name: channel.unit for name, channel in channels_by_name.items()}
+        autonomy = calculate_battery_autonomy(
+            values_by_name.get(energy), values_by_name.get(soc), values_by_name.get(time),
+            energy_unit=units.get(energy), soc_unit=units.get(soc), time_unit=units.get(time),
+            inputs=reporting_inputs, powertrain=profile.metadata.powertrain)
+        if autonomy.reason:
+            diagnostics.append(Diagnostic('Battery autonomy unavailable: ' + autonomy.reason,
+                                          code='battery_autonomy_unavailable'))
+        if autonomy.warning:
+            diagnostics.append(Diagnostic(autonomy.warning, code='battery_autonomy_high_sensitivity'))
 
     return ProfileStatisticsResult(
         dataset=dataset,
@@ -335,6 +353,7 @@ def calculate_profile_statistics(
         kpi_calculation_order=kpi_order,
         diagnostics=diagnostics,
         battery_capacity=capacity,
+        battery_autonomy=autonomy,
     )
 
 
@@ -412,6 +431,16 @@ def _calculate_kpis(
         try:
             with np.errstate(all="ignore"):
                 raw_value = _evaluate_node(expression.tree.body, context)
+        except ZeroDivisionError:
+            # A charge-sustaining Electric cycle has no finite distance range.
+            # Keep the report available so its autonomy diagnostic can be shown.
+            if (kpi_id != 'range_85_battery_km' or profile.metadata.powertrain != 'electric'
+                    or context.get('battery_energy_consumption_wh_per_km') != 0):
+                raise
+            unavailable_by_id[kpi_id] = UnavailableProfileKPI(
+                replace(definition, required=False), (),
+                reason='Battery distance range unavailable: observed net consumption is zero.')
+            continue
         except (MathChannelError, ValueError) as exc:
             raise StatisticsError(f"Profile KPI '{kpi_id}' could not be evaluated: {exc}") from exc
         array = np.asarray(raw_value, dtype=np.float64)

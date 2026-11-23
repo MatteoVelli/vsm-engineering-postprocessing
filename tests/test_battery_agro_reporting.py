@@ -164,7 +164,7 @@ def test_new_metrics_reach_native_reports_and_manifests(tmp_path, kind, density)
         selection=ProfileReportSelection(plots=(), math_channels=(), statistics=(), kpis=()))
     prs = Presentation(report.presentation_path)
     text = '\n'.join(s.text for s in prs.slides[7].shapes if s.has_text_frame)
-    assert 'AGRO CAPACITY' in text and 'AGRO DISCHARGE RATE' in text
+    assert 'AGRO CAPACITY' in text and 'AGRO CHARGE/DISCHARGE RATE' in text
     assert '500.00 kg/km' in text and 'L/m' not in text
     assert any(s.has_text_frame and '1,700 kg' in s.text for s in prs.slides[4].shapes)
     assert prs.core_properties.title == 'Full Size Sprayer ' + kind.title()
@@ -178,6 +178,14 @@ def test_new_metrics_reach_native_reports_and_manifests(tmp_path, kind, density)
         assert rows['agro_discharge_rate_L_per_m'][2] == (.5 if density else 'N/A')
         assert rows['agro_discharge_rate_L_per_m'][3] == 'L/m'
         assert rows['agro_capacity_observed_kg'][2] == 500
+        summary = {cell.value: book.worksheets[0].cell(4, cell.column).value
+                   for cell in book.worksheets[0][3] if cell.value}
+        assert summary['Agro Charge/Discharge Rate [L/m]'] == (.5 if density else 'N/A')
+        assert summary['Agro Charge/Discharge Rate [kg/m]'] == .5
+        if not density:
+            assert 'density required (kg/L)' in rows['agro_discharge_rate_L_per_m'][6]
+            volume_col = next(c.column for c in book.worksheets[0][3] if c.value == 'Agro Charge/Discharge Rate [L/m]')
+            assert book.worksheets[0].cell(5, volume_col).value == 'Check density (kg/L)'
     finally:
         book.close()
 
@@ -201,5 +209,5 @@ st.session_state['reporting_inputs_test'] = ui_app._render_reporting_metadata_in
     for _ in range(2):
         app.run()
         assert app.session_state['reporting_inputs_test'] == {}
-    next(w for w in app.checkbox if w.label == 'Specify agrochemical density [kg/L]').check().run()
+    next(w for w in app.checkbox if w.label == 'Specify tank material density [kg/L]').check().run()
     assert app.session_state['reporting_inputs_test'].get('density_kg_per_L') is None

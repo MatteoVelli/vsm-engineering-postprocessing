@@ -96,7 +96,7 @@ def test_variable_lengths_existing_kg_and_endpoint_semantics(length):
     ([float('inf'), 1], 'kg', [0, 1], 'km', 'nonfinite'),
     ([2, 1], 'kg', [0, float('inf')], 'km', 'nonfinite'),
     ([2, -1], 'kg', [0, 1], 'km', 'negative remaining'),
-    ([1, 2], 'kg', [0, 1], 'km', 'exceeds initial'),
+    ([1, 2], 'kg', [7, 7], 'km', 'positive finite'),
     ([2, 1], 'kg', [0, 0], 'km', 'positive finite'),
     ([2, 1], 'kg', [1, 0], 'km', 'nonmonotonic'),
 ])
