@@ -159,7 +159,8 @@ def test_unconfigured_reports_reuse_original_plots(reports, tmp_path, profile_na
     profile = load_reporting_profile(PROFILE.with_name(name))
     # Explicitly unconfigured presentations retain the shared rendering path.
     profile = replace(profile, presentation=replace(profile.presentation, plot_series_overrides={}))
-    excel = replace(final.excel_result, profile=profile)
+    stats = replace(final.excel_result.statistics_result, reporting_agro=None)
+    excel = replace(final.excel_result, profile=profile, statistics_result=stats)
     assert _profile_powerpoint_plots(excel, tmp_path) is excel.plotting_result
     assert not list(tmp_path.iterdir())
 

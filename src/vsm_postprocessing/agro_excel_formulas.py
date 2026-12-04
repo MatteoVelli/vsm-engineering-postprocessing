@@ -4,15 +4,105 @@ import math
 import numpy as np
 from openpyxl.utils import get_column_letter, quote_sheetname
 
-from .agro_reporting import NET_RATE_LABEL, reporting_metric_rows
+from .agro_reporting import (NET_PER_KM, NET_RATE_LABEL, OBSERVED_FALL_ID, OBSERVED_NET_ID,
+                             OBSERVED_RISE_ID, PAYLOAD_CHANGE_DEFINITION, PAYLOAD_CHANGE_LABEL,
+                             WORK_DEFINITION, WORK_DISTANCE_M, WORK_LABEL, WORK_PER_KM,
+                             WORK_PER_M, WORK_VOLUME, WORK_EXCURSION_KG, WORK_RECOVERY_S,
+                             WORK_ROUNDOFF_KG, WORK_ROUNDOFF_S, AMBIGUOUS_PROGRESS,
+                             MIXED_WORK_REASON, OPEN_EXCURSION, EXCURSION_FAILURES,
+                             reporting_metric_rows, analyze_working_excursions, working_step_flags)
 from .excel_formulas import write_formula
 
 
-def write_agro_statistics_formulas(workbook, result, metadata):
+MAX_PAYLOAD = 'payload_max_observed_kg'
+NET_PER_M = 'payload_net_mass_rate_kg_per_m'
+RISE_PER_M = 'payload_mass_increase_kg_per_m'
+FALL_PER_M = 'payload_mass_decrease_kg_per_m'
+NET_VOLUME = 'payload_net_volume_rate_L_per_m'
+THROUGHPUT = 'payload_volumetric_throughput_L_per_m'
+
+
+def excel_reporting_rows(result, metadata):
+    """Keep legacy dependencies addressable and expose one six-row payload block."""
+    rows = reporting_metric_rows(result, metadata)
+    agro = result.reporting_agro
+    if agro is None:
+        return rows
+    legacy = {m.metric_id for m in (agro.capacity, agro.mass_rate, agro.net_mass_rate,
+                                    agro.rate, *agro.observed_rates) if m is not None}
+    for row in rows:
+        if row['metric_id'] in legacy:
+            row['compatibility_only'] = True
+
+    mass = agro.mass_values
+    travelled = agro.trace.get('distance_travelled_m')
+    net = agro.net_payload_change_per_m
+    rise = fall = None
+    if net is not None:
+        steps = np.diff(mass)
+        rise = float(steps[steps > 0].sum() / travelled)
+        fall = float(steps[steps < 0].sum() / travelled)
+    reason = agro.net_mass_rate.reason if agro.net_mass_rate else agro.mass_rate.reason
+    definition = 'Across the full travelled distance (end minus start distance). '
+    observation = ' Physical transfer is unverified.' if agro.observed_rates else ''
+    public = []
+
+    def add(key, label, value, unit, metric, explanation, unavailable='', fmt='+#,##0.000000;-#,##0.000000;0.000000'):
+        public.append(dict(metric_id=key, label=label, value=value, unit=unit,
+                           source=metric.source, status=metric.status if value is not None else 'unavailable',
+                           definition=explanation + (observation if key != MAX_PAYLOAD and key != THROUGHPUT else ''),
+                           reason=unavailable if value is None else '', number_format=fmt))
+
+    add(MAX_PAYLOAD, agro.capacity.label, agro.capacity.value, 'kg', agro.capacity,
+        agro.capacity.definition, agro.capacity.reason, '#,##0.00')
+    window = agro.working_window
+    rate = window.get('rate_kg_per_m')
+    detail = WORK_DEFINITION
+    if rate is not None:
+        detail += f" At export: {window['start_m']:.3f} to {window['end_m']:.3f} m on the distance counter."
+    if window.get('recovered_excursions'):
+        ev = window['excursion_evidence']
+        detail += (f" Recovered excursions at export: {window['recovered_excursions']}. "
+                   f"Maximum displacement {ev['max_depth_kg']:.6g} kg, "
+                   f"longest observed recovery {ev['max_observed_duration_s']:.6g} s.")
+    add(WORK_PER_M, WORK_LABEL, rate, 'kg/m', agro.capacity, detail, window['reason'])
+    add(WORK_PER_KM, WORK_LABEL, None if rate is None else rate * 1000, 'kg/km', agro.capacity,
+        detail, window['reason'], '+#,##0.00;-#,##0.00;0.00')
+    add(RISE_PER_M, 'Payload Mass Increase per Route Metre', rise, 'kg/m', agro.capacity,
+        definition + 'Sum of positive sample changes in the mapped payload mass.', reason)
+    add(FALL_PER_M, 'Payload Mass Decrease per Route Metre', fall, 'kg/m', agro.capacity,
+        definition + 'Sum of negative sample changes in the mapped payload mass.', reason)
+    inputs = metadata.reporting_inputs
+    if inputs.agro_volume_source or inputs.agro_flow_source:
+        add(THROUGHPUT, 'Payload Volumetric Throughput', agro.rate.value, 'L/m', agro.rate,
+            agro.rate.definition, agro.rate.reason, '#,##0.000000')
+    else:
+        density = inputs.density_kg_per_L
+        volume = rate / density if rate is not None and density is not None else None
+        add(WORK_VOLUME, 'Payload Working Volume Rate', volume, 'L/m', agro.capacity,
+            'Signed working mass rate divided by specified material density [kg/L].',
+            window['reason'] if rate is None else 'Material density required (kg/L).')
+    # Keep the former full-route rows addressable under their original IDs.
+    visible_count = len(public)
+    add(NET_PER_M, PAYLOAD_CHANGE_LABEL, net, 'kg/m', agro.capacity, PAYLOAD_CHANGE_DEFINITION, reason)
+    add(NET_PER_KM, PAYLOAD_CHANGE_LABEL, None if net is None else 1000 * net, 'kg/km', agro.capacity,
+        PAYLOAD_CHANGE_DEFINITION + ' The kg/m value is multiplied by 1,000.', reason, '+#,##0.00;-#,##0.00;0.00')
+    if not (inputs.agro_volume_source or inputs.agro_flow_source):
+        volume = net / density if net is not None and density is not None else None
+        add(NET_VOLUME, 'Net Payload Volume Rate', volume, 'L/m', agro.capacity,
+            'Signed net mass rate [kg/m] divided by the specified material density [kg/L].',
+            reason if net is None else 'Material density required (kg/L).')
+    for row in public[visible_count:]:
+        row['compatibility_only'] = True
+    last = max(i for i, row in enumerate(rows) if row.get('compatibility_only'))
+    return rows[:last+1] + public + rows[last+1:]
+
+
+def write_agro_statistics_formulas(workbook, result, metadata, report_channels=()):
     agro = result.reporting_agro
     if agro is None:
         return
-    metrics = tuple(m for m in (agro.capacity, agro.rate, agro.mass_rate, agro.net_mass_rate) if m is not None)
+    metrics = tuple(m for m in (agro.capacity, agro.rate, agro.mass_rate, agro.net_mass_rate, *agro.observed_rates) if m is not None)
     formulas = {metric.metric_id: '="N/A"' for metric in metrics}
     support = _Support(workbook['Formula Support'], result.dataset.quality.sample_count)
 
@@ -21,8 +111,20 @@ def write_agro_statistics_formulas(workbook, result, metadata):
         channel = item.channel if item else next(c for c in result.dataset.channels if c.source_name == name)
         return result.dataset.values[:, result.dataset.channel_index(channel.channel_id)]
 
+    first_row = len(result.statistics) + len(result.kpis) + 8
+    rows = excel_reporting_rows(result, metadata)
+    positions = {item['metric_id']: row for row, item in enumerate(rows, first_row)}
+    net_cell = f'C{positions[NET_PER_M]}'
+    work_cell = f'C{positions[WORK_PER_M]}'
+    for key in (WORK_PER_M, WORK_PER_KM, WORK_VOLUME, MAX_PAYLOAD, NET_PER_M, NET_PER_KM, RISE_PER_M, FALL_PER_M, NET_VOLUME, THROUGHPUT):
+        formulas[key] = '="N/A"'
+    formulas[WORK_PER_KM] = f'=IF(ISNUMBER({work_cell}),{work_cell}*1000,"N/A")'
+    formulas[MAX_PAYLOAD] = f'=C{positions[agro.capacity.metric_id]}'
+    formulas[NET_PER_KM] = f'=IF(ISNUMBER({net_cell}),{net_cell}*1000,"N/A")'
+    formulas[THROUGHPUT] = f'=C{positions[agro.rate.metric_id]}'
     mass_guard = None
     direction_suffix = None
+    work_diagnostic = None
     binding = getattr(workbook, '_report_agro_source', {})
     if agro.mass_values is not None:
         mass = support.extent(binding['mass'])
@@ -47,7 +149,8 @@ def write_agro_statistics_formulas(workbook, result, metadata):
         distance_guard = (f'{support.complete(distance)},MIN({distance})>=0,{travelled}>0,'
                           f'{support.monotonic(distance)},{support.no_jump(distance, distance_values * scale)}')
         if mass_guard is not None:
-            mass_steps = support.no_jump(mass, agro.mass_values)
+            absolute_steps = support.nonzero_steps(mass, agro.mass_values)
+            mass_steps = support.jump_guard(absolute_steps)
             increasing = support.monotonic(mass)
             decreasing = support.monotonic(mass, decreasing=True)
             single_direction = f'OR({decreasing},{increasing})'
@@ -59,11 +162,80 @@ def write_agro_statistics_formulas(workbook, result, metadata):
                 final_distance = support.at(distance, support.end)
                 formulas[agro.net_mass_rate.metric_id] = support.checked(rate_guard, f'{lost_mass}/({final_distance}/1000)')
                 direction_suffix = f'IF({decreasing},"",IF({increasing}," (filling)"," (mixed)"))'
+            public_guard = rate_guard
+            after, before = support.adjacent(mass)
+            rise = f'SUMPRODUCT(--({after}>{before}),({after}-{before}))'
+            fall = f'SUMPRODUCT(--({after}<{before}),({before}-{after}))'
+            window = agro.working_window
+            eligible = 'rate_kg_per_m' in window or 'candidate_direction' in window
+            if agro.observed_rates or eligible:
+                columns = {c.channel_id: i for i, c in enumerate(report_channels, 1)}
+                def sample_extent(name, values):
+                    if name in columns:
+                        return support.extent((workbook.worksheets[0], columns[name]))
+                    return support.vector('Observed payload input: ' + name, values)
+
+                time_values = source_values('track_time')
+                times = sample_extent('track_time', time_values)
+                clock_guard = (f'{support.complete(times)},{support.monotonic(times, strict=True)},'
+                               f'{support.no_jump(times, time_values)}')
+                guard = f'{mass_guard},MIN({mass})>=0,{distance_guard},{clock_guard}'
+                reset_id = (window if eligible else agro.trace['observed_payload'])['reset_channel']
+                if reset_id:
+                    values = result.dataset.values[:, result.dataset.channel_index(reset_id)]
+                    reset = sample_extent(reset_id, values)
+                    guard += f',{support.complete(reset)},MIN({reset})=0,MAX({reset})=0'
+                if eligible:
+                    excursions = states = None
+                    direction = window.get('direction', window.get('candidate_direction'))
+                    live_direction = direction
+                    if agro.observed_rates:
+                        work_guard = guard + ',' + _recurring_event_guard(support, mass, agro, absolute_steps)
+                    elif agro.trace['mass_source']['policy'] == 'force_inference':
+                        events = analyze_working_excursions(agro.mass_values, distance_values * scale,
+                                                            time_values, direction)
+                        states = events.states
+                        initial = support.at(mass, 5)
+                        first_change = f'MATCH(TRUE,INDEX({mass}<>{initial},0),0)'
+                        live_direction = support.scalar('First observed payload direction',
+                            f'IFERROR(SIGN(INDEX({mass},{first_change})-{initial}),0)', direction)
+                        excursions, opposition = _excursion_columns(support, mass, distance, times, live_direction, events)
+                        last = support.at(excursions, support.end)
+                        progress = f'(-{live_direction}*{lost_mass})'
+                        ambiguous = (f'AND(MAX({opposition})>0,'
+                                     f'{progress}<=MAX({opposition})+{WORK_ROUNDOFF_KG})')
+                        work_guard = f'{guard},{mass_steps},{last}=0,NOT({ambiguous})'
+                        reasons = ','.join(f'"{msg}"' for msg in EXCURSION_FAILURES)
+                        explanation = (f'IF({last}<0,CHOOSE(-{last},{reasons}),'
+                                       f'IF({last}>0,"{OPEN_EXCURSION}","{AMBIGUOUS_PROGRESS}"))')
+                        snapshot = support.parameter(next(row['definition'] for row in rows if row['metric_id'] == WORK_PER_M),
+                                                     'Working-window definition and evidence at export')
+                    else:
+                        work_guard = f'{guard},{mass_steps},{single_direction}'
+                    formulas[WORK_PER_M], flags = _working_formula(support, mass, distance, agro.mass_values,
+                                                                   distance_values * scale, window, work_guard,
+                                                                   excursions, states, direction, live_direction)
+                    if excursions:
+                        work_diagnostic = (f'IF(NOT(AND({clock_guard})),"A continuous, strictly increasing simulation clock is required.",'
+                                           f'IF(NOT(AND({guard},{mass_steps})),"Check mass, distance and reset inputs.",'
+                                           f'IF(OR({last}<>0,{ambiguous}),"{MIXED_WORK_REASON} "&{explanation},'
+                                           f'IF(COUNTIF({flags},1)=0,"No moving loading or unloading segment was observed.",'
+                                           f'"Working endpoint mass does not support the observed direction."))))')
+            if agro.observed_rates:
+                public_guard = guard
+                for key, amount in ((OBSERVED_NET_ID, lost_mass), (OBSERVED_RISE_ID, rise), (OBSERVED_FALL_ID, fall)):
+                    formulas[key] = support.checked(guard, f'{amount}/({travelled}/1000)')
+            for key, amount in ((NET_PER_M, '-' + lost_mass), (RISE_PER_M, rise), (FALL_PER_M, '-' + fall)):
+                formulas[key] = support.checked(public_guard, f'{amount}/{travelled}')
             diagnostic_guard = f'{rate_guard},{single_direction}'
             formulas[agro.mass_rate.metric_id] = support.checked(diagnostic_guard, f'{lost_mass}/{travelled}')
             if not metadata.reporting_inputs.agro_volume_source and not metadata.reporting_inputs.agro_flow_source:
                 density = support.parameter(metadata.reporting_inputs.density_kg_per_L,
                     'Agro density [kg/L]; ' + (metadata.reporting_inputs.density_provenance or 'not supplied'))
+                formulas[WORK_VOLUME] = support.checked(
+                    f'ISNUMBER({work_cell}),ISNUMBER({density}),{density}>0', f'{work_cell}/{density}')
+                formulas[NET_VOLUME] = support.checked(
+                    f'ISNUMBER({net_cell}),ISNUMBER({density}),{density}>0', f'{net_cell}/{density}')
                 formulas[agro.rate.metric_id] = support.checked(
                     f'{diagnostic_guard},ISNUMBER({density}),{density}>0',
                     f'{lost_mass}/({density}*{travelled})')
@@ -91,17 +263,134 @@ def write_agro_statistics_formulas(workbook, result, metadata):
                 volume = f'SUMPRODUCT(({next_f}+{previous_f})/2,({next_t}-{previous_t}))/{divisor}'
             formulas[agro.rate.metric_id] = support.checked(guard, f'({volume})/{travelled}')
 
-    first_row = len(result.statistics) + len(result.kpis) + 8
-    by_id = {metric.metric_id: metric for metric in metrics}
-    for row, item in enumerate(reporting_metric_rows(result, metadata), first_row):
+    for row, item in enumerate(rows, first_row):
         if item['metric_id'] in formulas:
-            metric = by_id[item['metric_id']]
-            write_formula(workbook['Statistics'].cell(row, 3), formulas[metric.metric_id],
-                          metric.value if metric.value is not None else 'N/A')
-            if metric is agro.net_mass_rate and direction_suffix is not None:
+            key = item['metric_id']
+            write_formula(workbook['Statistics'].cell(row, 3), formulas[key],
+                          item['value'] if item['value'] is not None else 'N/A')
+            if work_diagnostic and key in (WORK_PER_M, WORK_PER_KM):
+                sheet = workbook['Statistics']
+                write_formula(sheet.cell(row, 5), f'=IF(ISNUMBER(C{row}),"{agro.capacity.status}","unavailable")',
+                              item['status'])
+                # The distance and event evidence in the definition describe the
+                # export. The current availability/rejection follows live inputs.
+                write_formula(sheet.cell(row, 7), f'=IFERROR(IF(ISNUMBER(C{row}),{snapshot},'
+                              f'{work_diagnostic}),"Check working-rate inputs.")',
+                              item['definition'] if item['value'] is not None else item['reason'])
+            if agro.net_mass_rate and key == agro.net_mass_rate.metric_id and direction_suffix is not None:
                 write_formula(workbook['Statistics'].cell(row, 2),
                               f'="{NET_RATE_LABEL}"&IF(ISNUMBER(C{row}),{direction_suffix},"")',
-                              metric.label)
+                              agro.net_mass_rate.label)
+
+
+def _recurring_event_guard(support, mass, agro, absolute_steps):
+    # Recheck the observed-cycle classification when a workbook input is edited.
+    direction = agro.working_window['direction']
+    threshold = agro.trace['net_mass_discharge']['mass_discontinuity']['threshold']
+    cutoff = support.scalar('Abrupt payload change threshold [kg]', f'20*MEDIAN({absolute_steps})', threshold)
+    dm = direction * np.diff(agro.mass_values)
+    codes = np.r_[np.where(np.abs(dm) > threshold, 2*np.sign(dm), np.sign(dm)), 0]
+
+    def event_code(row):
+        if row == support.end:
+            return '0'
+        step = f'({support.at(mass, row+1)}-{support.at(mass, row)})'
+        return f'{direction}*SIGN({step})*IF(ABS({step})>{cutoff},2,1)'
+
+    events = support.vector('Cycle steps: +1 working, -2 abrupt opposite event', codes, event_code)
+    first = int(np.flatnonzero(codes == -2)[0])
+    recovery = first + int(np.flatnonzero(codes[first:] == 1)[0])
+    first_ref = support.scalar('First abrupt opposite event', f'MATCH(-2,{events},0)', first+1)
+    last = f'INDEX({events},ROWS({events}))'
+    recovery_ref = support.scalar('First gradual recovery after event',
+                                  f'{first_ref}+MATCH(1,INDEX({events},{first_ref}):{last},0)-1', recovery+1)
+    return (f'COUNT({absolute_steps})>=5,COUNTIF({events},2)=0,'
+            f'COUNTIF(INDEX({events},{recovery_ref}):{last},-2)>0')
+
+
+def _excursion_columns(support, mass, distance, times, direction, events):
+    """Excel counterpart of analyze_working_excursions, one forward pass per column."""
+    column = get_column_letter(support.column)
+
+    def formula(row):
+        if row == 5:
+            return '0'
+        previous = f'{column}{row-1}'
+        current_mass = support.at(mass, row)
+        step = f'{direction}*({current_mass}-{support.at(mass, row-1)})'
+        anchor = f'IF({previous}>0,{previous},{row-5})'
+        depth = f'{direction}*(INDEX({mass},{anchor})-{current_mass})'
+        elapsed = f'{support.at(times, row)}-INDEX({times},{anchor})'
+        moving = f'{support.at(distance, row)}>{support.at(distance, row-1)}'
+        prior_work = 'FALSE' if row == 6 else (
+            f'AND({direction}*({support.at(mass, row-1)}-{support.at(mass, row-2)})>0,'
+            f'{support.at(distance, row-1)}>{support.at(distance, row-2)})')
+        return (f'IF({previous}<0,{previous},IF(AND({previous}=0,{step}>=0),0,'
+                f'IF(NOT(OR({previous}>0,{prior_work})),-1,'
+                f'IF({depth}>{WORK_EXCURSION_KG}+{WORK_ROUNDOFF_KG},-2,'
+                f'IF({elapsed}>{WORK_RECOVERY_S}+{WORK_ROUNDOFF_S},-3,'
+                f'IF(NOT({moving}),-4,IF({step}=0,-5,IF({depth}<-{WORK_ROUNDOFF_KG},0,{anchor}))))))))')
+
+    states = support.vector('Working excursion: 0 on trend, positive anchor sample, negative rejection code',
+                            events.states, formula)
+    closed = get_column_letter(support.column)
+    support.vector('Last confirmed recovery sample (1-based)', events.last_recovery,
+                   lambda r: '0' if r == 5 else f'IF(AND({column}{r-1}>0,{column}{r}=0),{r-4},{closed}{r-1})')
+    group = get_column_letter(support.column)
+
+    def opposing(r):
+        if r == 5:
+            return '0'
+        prev = r-1
+        ref = f'MAX(1,{closed}{prev})'
+        before = support.at(mass, prev)
+        dm = f'{direction}*({support.at(mass, r)}-{before})'
+        separated = (f'AND({column}{prev}=0,{dm}<0,{closed}{prev}>0,'
+                     f'{support.at(times, prev)}-INDEX({times},{ref})>={WORK_RECOVERY_S}-{WORK_ROUNDOFF_S},'
+                     f'{direction}*({before}-INDEX({mass},{ref}))>{WORK_ROUNDOFF_KG})')
+        return f'IF({column}{prev}<0,{group}{prev},MAX(0,-({dm}))+IF({separated},0,{group}{prev}))'
+
+    opposition = support.vector('Opposing mass in current group of excursions [kg]', events.opposing_kg, opposing)
+    return states, opposition
+
+
+def _working_formula(support, mass, distance, mass_values, metres, window, guard, excursions, states,
+                     direction, live_direction):
+    flags = working_step_flags(mass_values, metres, direction, states)
+
+    def flag_formula(row):
+        if row == support.end:
+            return '-1'
+        dm = f'({support.at(mass, row+1)}-{support.at(mass, row)})'
+        dd = f'({support.at(distance, row+1)}-{support.at(distance, row)})'
+        active = f'AND({live_direction}*{dm}>0,{dd}>0)'
+        if excursions:
+            active = f'OR({active},{support.at(excursions, row+1)}>0)'
+        return f'IF({active},1,IF(AND({dm}=0,{dd}=0),0,-1))'
+
+    steps = support.vector('Working interval: 1 active, 0 stationary hold, -1 boundary', flags, flag_formula)
+    def cached_index(key):
+        return window[key]+1 if key in window else 'N/A'
+
+    start = support.scalar('First working sample (1-based)', f'MATCH(1,{steps},0)', cached_index('start_sample'))
+    remaining = f'INDEX({steps},{start}):INDEX({steps},ROWS({steps}))'
+    stop = support.scalar('End sample of first working segment', f'{start}+MATCH(-1,{remaining},0)-1',
+                  cached_index('segment_end_sample'))
+    origin = f'INDEX({distance},{start})'
+    target = support.scalar('Working endpoint on distance counter [m]',
+                    f'MIN({origin}+{WORK_DISTANCE_M},INDEX({distance},{stop}))', window.get('end_m', 'N/A'))
+    segment = f'INDEX({distance},{start}):INDEX({distance},{stop})'
+    lower = support.scalar('Last sample at or below endpoint', f'{start}+MATCH({target},{segment},1)-1',
+                   cached_index('endpoint_lower_sample'))
+    x0, y0 = f'INDEX({distance},{lower})', f'INDEX({mass},{lower})'
+    x1, y1 = f'INDEX({distance},{lower}+1)', f'INDEX({mass},{lower}+1)'
+    endpoint = support.scalar('Working endpoint payload [kg]',
+                      f'IF({target}={x0},{y0},{y0}+({target}-{x0})*({y1}-{y0})/({x1}-{x0}))',
+                      window.get('end_mass_kg', 'N/A'))
+    change = f'({endpoint}-INDEX({mass},{start}))'
+    if excursions:
+        guard += f',OR(COUNTIF({excursions},">0")=0,{live_direction}*{change}>0)'
+    return support.checked(f'{guard},{target}>{origin}', f'{change}/({target}-{origin})'), steps
 
 
 class _Support:
@@ -138,6 +427,12 @@ class _Support:
         self.sheet.cell(row, 2, value)
         return f'{quote_sheetname(self.sheet.title)}!$B${row}'
 
+    def scalar(self, label, formula, cached):
+        row = self.parameter_row
+        reference = self.parameter(None, label)
+        write_formula(self.sheet.cell(row, 2), f'=IFERROR({formula},"N/A")', cached)
+        return reference
+
     @staticmethod
     def at(extent, row):
         return f'INDEX({extent},{row - 4})'
@@ -154,7 +449,7 @@ class _Support:
         violation = '>' if decreasing else '<=' if strict else '<'
         return f'SUMPRODUCT(--(({following}){violation}({previous})))=0'
 
-    def no_jump(self, extent, values):
+    def nonzero_steps(self, extent, values):
         # MEDIAN ignores text blanks. Only nonzero absolute steps participate,
         # exactly like has_discontinuity(), without array-entered formulas.
         column = self.column
@@ -166,7 +461,13 @@ class _Support:
             cached = float(delta) if math.isfinite(float(delta)) and delta > 0 else '' if delta == 0 else 'N/A'
             write_formula(self.sheet.cell(row, column), formula, cached)
         letter = get_column_letter(column)
-        steps = f'{quote_sheetname(self.sheet.title)}!${letter}$6:${letter}${self.end}'
+        return f'{quote_sheetname(self.sheet.title)}!${letter}$6:${letter}${self.end}'
+
+    def no_jump(self, extent, values):
+        return self.jump_guard(self.nonzero_steps(extent, values))
+
+    @staticmethod
+    def jump_guard(steps):
         return f'IF(COUNT({steps})>=5,MAX({steps})<=20*MEDIAN({steps}),TRUE)'
 
     @staticmethod

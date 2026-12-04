@@ -2,7 +2,7 @@
 
 ## First-Time Setup
 
-1. Extract the complete v1.5.2 ZIP into `C:\VSM_PostProcessing\` or another short writable local folder outside OneDrive; do not run it inside the ZIP. Desktop and Documents may be synced.
+1. Extract the complete v1.5.4 ZIP into `C:\VSM_PostProcessing\` or another short writable local folder outside OneDrive; do not run it inside the ZIP. Desktop and Documents may be synced.
 2. Open the extracted folder.
 3. Double-click `SETUP_VSM_TOOL.bat`.
 4. Follow the on-screen instructions.
@@ -109,9 +109,9 @@ The existing combined soil charts and all other plots remain available. Missing
 or invalid wheel resistance measurements disable only their dependent plots;
 PowerPoint identifies unavailable plot data. Explicit legacy profiles are unchanged.
 
-The 2026-11-23 ZIP is named
-`VSM_Engineering_PostProcessing_v1.5.2_2026-11-23_Sergio_Ready.zip` and contains
-the shorter folder `VSM_Sergio_v1.5.2` to avoid Windows path-length problems.
+The 2026-12-04 ZIP is named
+`VSM_Engineering_PostProcessing_v1.5.4_2026-12-04_Sergio_Ready.zip` and contains
+the shorter folder `VSM_Sergio_v1.5.4` to avoid Windows path-length problems.
 Use a short local extraction location, such as `C:\VSM_PostProcessing\`, outside OneDrive.
 Keep the two root launchers beside `Tool`. With the complete real Electric 03
 reference inputs, this release generates 30 native Excel charts and 17 slides:
@@ -130,12 +130,23 @@ pack mass for the current report if known. The seventh card on Battery & Electri
 Energy System displays that value in kg; blank input displays N/A. The value is
 recorded as user-provided. Diesel does not request a battery pack mass.
 
-**Net Agro Charge/Discharge Rate** on the PowerPoint card uses initial minus final
-remaining tank mass divided by the final cumulative distance in km. Positive means
-emptying and negative means filling. On a mixed run, filling and emptying can
-cancel even when substantial material moves. The card identifies these runs as mixed.
+**Payload Loading/Unloading Rate** uses the first 1,000 m of the first continuous
+moving segment in which the mapped payload loads or unloads. The tool interpolates
+the endpoint mass when 1,000 m falls between samples. If the segment ends earlier,
+it divides by the actual distance. Positive means loading and negative means
+unloading. The Excel definition records the chosen start and end distances.
 
-Agro Capacity is calculated dynamically from the configured source: a direct
+For mass inferred from hitch force, the working-rate check can accept a brief
+reversal during travel. It must remain within 2 kg and resume the prior trend
+within 2 seconds. Closely spaced reversals are assessed together. After a
+confirmed recovery, another 2 seconds and further working progress can establish
+a separate event. The net working change must exceed the opposing mass change
+in each such group. Excel records the observed displacement and recovery time
+alongside the working distance. A larger, longer or unresolved reversal still requires review.
+These provisional limits govern direction classification only. Vehicle capacity and loading or unloading rate are separate quantities. Rates use the original VSM mass samples without a ±2 kg adjustment. If recovery cannot be confirmed or a limit is exceeded, the working rate can show N/A. Calibration against independently observed transfers is still pending.
+Full-route mass increase and decrease totals include every original increment.
+
+Maximum Payload is calculated dynamically from the configured source: a direct
 simulation mass channel, or inferred mass from rear-hitch force using -Fz/9.81.
 Force-derived results are explicitly qualified as inferred; a channel name or
 trace does not establish physical validation. Observed mass is not a measured
@@ -143,20 +154,19 @@ load or a manufacturer's nominal tank capacity. Missing or unsuitable sources
 remain N/A with a reason. Source mapping is automatic from the reporting profile;
 there is no Agro Mass Source selection control or dedicated worksheet.
 
-Excel Statistics shows the observed maximum mass and three rates. For a tank that
-fills or empties in one direction, kg/m uses the distance travelled between the
-first and last samples. To obtain L/m from kg/m, open **Advanced Configuration**,
-enable **Override automatically detected reporting information**, select **Specify
-tank material density [kg/L]**, and enter the density and its source. Regenerate
-the report. If density is unknown, read kg/m directly. The Excel summary prompts
-for density and Statistics explains the unavailable L/m value. On mixed runs,
-use separate filling and emptying windows to obtain mass-derived rates per metre.
+The six payload rows in Excel show the maximum observed mass, the working rate in
+kg/m and kg/km, mass increases and decreases per metre of the entire route, and the
+working volume rate in L/m. The directional route averages can differ from the
+working rate. Directly configured volume counters or volumetric flows retain their
+own throughput calculation. Without a documented material density, mass-derived
+L/m is unavailable.
+
 Machine-specific PowerPoint specifications carry their
 provenance, and unavailable specifications remain Not specified rather than
 borrowing values from another machine. Confirm any TBC filename-derived values.
 
 Caiman's available reference has negative
-inferred contents, so its mass-based Charge/Discharge Rate shows N/A. Energy/SOC ratio variation is retained as technical information, not a validated
+inferred contents, so its mass-based Loading/Unloading Rate shows N/A. Energy/SOC ratio variation is retained as technical information, not a validated
 physical failure criterion. Battery provenance is available in collapsed Diagnostics,
 Excel Metadata and PowerPoint notes. Genuine data-quality warnings remain visible.
 Regenerate reports after changing source data or report inputs. Generated Excel
@@ -182,7 +192,7 @@ simulation operating points, without inferred capability curves or conversions.
 
 ## Supported Runtime
 
-Application version is 1.5.2. Use Python >=3.11,<3.12; automatic bootstrap
+Application version is 1.5.4. Use Python >=3.11,<3.12; automatic bootstrap
 targets official CPython 3.11.9. The tested Streamlit version is 1.49.1 (declared
 range >=1.49.1,<1.50). Setup installs NumPy >=1.26,<3, openpyxl >=3.1,<4,
 PyYAML >=6,<7, matplotlib >=3.9,<4 and python-pptx >=1,<2.

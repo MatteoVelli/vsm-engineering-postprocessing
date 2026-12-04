@@ -193,6 +193,7 @@ def test_all_three_vs_time_charts_use_seconds_in_excel_and_powerpoint(tmp_path, 
     ppt = build_profile_powerpoint_report(result, tmp_path / 'powerpoint')
     pictures = [shape.image.blob for slide in Presentation(ppt.presentation_path).slides
                 for shape in slide.shapes if shape.shape_type == 13]
-    plots = {p.plot_id: p for p in result.plotting_result.rendered_plots}
+    # PowerPoint renders its own payload legend for the same time-series data.
+    plots = {p.plot_id: p for p in ppt.powerpoint_result.plotting_result.rendered_plots}
     for identifier in identifiers:
         assert Path(plots[identifier].png_file).read_bytes() in pictures

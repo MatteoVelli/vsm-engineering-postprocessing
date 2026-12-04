@@ -35,7 +35,7 @@ from .profile_statistics import CanonicalReportMetric, build_canonical_report_me
 from .profile_soil_kpis import build_soil_powerpoint_metrics, soil_kpi_cards
 from .profile_plotting import ProfilePlottingResult, render_profile_plots
 from .report_metadata import ReportMetadata
-from .agro_reporting import reporting_metric_rows
+from .agro_reporting import WORK_PER_KM, presentation_reporting_rows
 from .machine_specifications import machine_metadata_pills, machine_overview_lines
 from .report_profile import ReportingProfile
 from .statistics_engine import (
@@ -428,10 +428,10 @@ def build_profile_powerpoint_report(
             motor_status = {'status': 'included', **motor_capability}
             for warning in motor_capability['warnings']:
                 warnings.warn(warning, UserWarning, stacklevel=2)
-    extra_ids = {row['metric_id'] for row in reporting_metric_rows(excel_result.statistics_result, excel_result.report_metadata)}
+    extra_ids = {row['metric_id'] for row in presentation_reporting_rows(excel_result.statistics_result, excel_result.report_metadata)}
     for slide in payload['slides']:
         if slide['slide_id'] == 'agrochemical_battery':
-            slide['statistics'] = ['agro_capacity_observed_kg', 'agro_discharge_rate_kg_per_km'] + [
+            slide['statistics'] = ['agro_capacity_observed_kg', WORK_PER_KM] + [
                 name for name in slide['statistics'] if name != 'agrochemical_discharge_max']
             if len(slide['statistics']) > 6:
                 slide['layout'] = 'profile_extended_kpis'
@@ -487,24 +487,29 @@ def _profile_powerpoint_plots(
     original = excel_result.plotting_result
     presentation = excel_result.profile.presentation
     overrides = presentation.plot_series_overrides if presentation else {}
-    if not overrides:
+    agro = excel_result.statistics_result.reporting_agro
+    payload_plots = {p.plot_id for p in original.rendered_plots
+                     if agro and agro.capacity.status == 'inferred' and 'reporting_agro_mass' in p.primary_series_ids}
+    redraw = overrides.keys() | payload_plots
+    if not redraw:
         return original
-    definitions = tuple(replace(plot, series=overrides[plot.plot_id])
-                        for plot in excel_result.profile.plots if plot.plot_id in overrides)
+    definitions = tuple(replace(plot, series=overrides.get(plot.plot_id, plot.series))
+                        for plot in excel_result.profile.plots if plot.plot_id in redraw)
     rendered = render_profile_plots(
         excel_result.dataset, replace(excel_result.profile, plots=definitions),
         output_dir / "presentation_plots", resolution=excel_result.resolution,
-        math_result=excel_result.math_result,
+        math_result=excel_result.math_result, reporting_agro=agro,
+        payload_mass_label="Payload Mass" if agro and agro.capacity.status == "inferred" else None,
     )
-    updated = {plot.plot_id: plot for plot in original.rendered_plots if plot.plot_id not in overrides}
+    updated = {plot.plot_id: plot for plot in original.rendered_plots if plot.plot_id not in redraw}
     updated.update({plot.plot_id: plot for plot in rendered.rendered_plots})
     return replace(
         original,
         rendered_plots=[updated[plot.plot_id] for plot in sorted(excel_result.profile.plots, key=lambda plot: plot.order or 999_999)
                         if plot.plot_id in updated],
-        unavailable_plots=[plot for plot in original.unavailable_plots if plot.definition.plot_id not in overrides]
+        unavailable_plots=[plot for plot in original.unavailable_plots if plot.definition.plot_id not in redraw]
                           + rendered.unavailable_plots,
-        series_summaries={**{key: value for key, value in original.series_summaries.items() if key not in overrides},
+        series_summaries={**{key: value for key, value in original.series_summaries.items() if key not in redraw},
                           **rendered.series_summaries},
     )
 
@@ -707,8 +712,8 @@ def _render_template_slide(
         _set_shape_text(shapes[text_slots.body[0]], slide_def.body[0])
     elif template_slide_number == 7 and slide_def.body and text_slots.body:
         _set_shape_text(shapes[text_slots.body[0]], slide_def.body[0])
-    elif template_slide_number == 8 and slide_def.body and text_slots.body:
-        _set_shape_text(shapes[text_slots.body[0]], slide_def.body[0])
+    elif template_slide_number == 8 and text_slots.body:
+        _set_shape_text(shapes[text_slots.body[0]], "\n".join(slide_def.body))
     elif template_slide_number == 10 and slide_def.body:
         if len(text_slots.body) > 1:
             _set_summary_banner_preserve_runs(shapes[text_slots.body[0]], _summary_banner(excel_result))
@@ -717,24 +722,26 @@ def _render_template_slide(
             _set_shape_text(shapes[text_slots.body[0]], "\n".join(slide_def.body))
 
     stats = [statistics_by_id[stat_id] for stat_id in slide_def.statistic_ids if stat_id in statistics_by_id]
-    extra = {item['metric_id']: item for item in reporting_metric_rows(excel_result.statistics_result, excel_result.report_metadata)}
+    extra = {item['metric_id']: item for item in presentation_reporting_rows(excel_result.statistics_result, excel_result.report_metadata)}
     if template_slide_number == 8 and excel_result.profile.metadata.powertrain in {'electric', 'hybrid'}:
         # Keep capacity/rate visible even when Hybrid substitutes inactive-agro plots.
-        stats = [item for item in stats if item.statistic_id not in {'agrochemical_discharge_max', 'agro_capacity_observed_kg', 'agro_discharge_rate_kg_per_km'}]
-        stats = [statistics_by_id['agro_capacity_observed_kg'], statistics_by_id['agro_discharge_rate_kg_per_km'], *stats]
+        rate_id = WORK_PER_KM
+        stats = [item for item in stats if item.statistic_id not in {'agrochemical_discharge_max', 'agro_capacity_observed_kg', rate_id}]
+        stats = [statistics_by_id['agro_capacity_observed_kg'], statistics_by_id[rate_id], *stats]
     if AUTONOMY_ID in extra and slide_def.slide_id in _AUTONOMY_SLIDES:
         stats.append(replace(statistics_by_id[AUTONOMY_ID], display_name='AUTONOMY'))
         _add_autonomy_qualification(slide, excel_result, template_slide_number)
     _replace_kpi_slots(shapes, template_slide_number, stats, layout, display_overrides={key: item['display'] for key, item in extra.items()})
     if template_slide_number == 8 and excel_result.profile.metadata.powertrain in {'electric', 'hybrid'}:
-        note = 'Capacity: observed maximum inferred load [kg]; not nominal tank capacity. See Statistics / manifest for source and quality warnings.'
         agro = excel_result.statistics_result.reporting_agro
-        if agro:
-            note = ('Capacity: observed ' + agro.capacity.status + ' mass; not nominal tank capacity. '
-                    + ('Physical interpretation requires confirmation.' if agro.capacity.interpretation_status == 'assumed' else 'See source policy and quality diagnostics.'))
-            if agro.capacity.value is None:
-                note = 'Agro mass unavailable: ' + agro.capacity.reason
-        _add_text_box(slide, note, Inches(.6), Inches(3.08), Inches(12.13), Inches(.25), font_size=9, color=_ASTAUTO_MUTED)
+        note = None
+        if agro and 'rate_kg_per_m' in agro.working_window:
+            span = agro.working_window['distance_m']
+            note = f'First working segment: {span:,.2f} m. + loading / − unloading.'
+        elif agro and agro.capacity.value is None:
+            note = 'Payload mass unavailable: ' + agro.capacity.reason.replace('negative inferred contents', 'negative calculated mass')
+        if note:
+            _add_text_box(slide, note, Inches(.6), Inches(3.08), Inches(12.13), Inches(.25), font_size=9, color=_ASTAUTO_MUTED)
     if template_slide_number in {5, 8}:
         slide.notes_slide.notes_text_frame.text = json.dumps({
             'reporting_inputs': asdict(excel_result.report_metadata.reporting_inputs),
@@ -752,8 +759,7 @@ def _render_template_slide(
         )
     if template_slide_number == 8 and not text_slots.body:
         agro = excel_result.statistics_result.reporting_agro
-        net = agro.net_mass_rate if agro else None
-        warning = 'Agro Charge/Discharge Rate unavailable: ' + net.reason if net and net.value is None else None
+        warning = agro.working_window['reason'] if agro else None
         if warning:
             _add_text_box(slide, warning, Inches(.6), Inches(6.64), Inches(12.13), Inches(.30),
                           font_size=10, color=_ASTAUTO_MUTED, italic=True)
@@ -1677,6 +1683,13 @@ def _replace_kpi_slots(
         if display_overrides:
             display = display_overrides.get(getattr(statistics[index], 'statistic_id', ''), display)
         _set_value_text_preserve_runs(shapes[slot.value], display)
+        if (getattr(statistics[index], 'statistic_id', None) == WORK_PER_KM and shapes[slot.value].width < Inches(2)
+                and len(display.split()[0]) >= 8):
+            # Leave room for the unit on six-card slides with a signed four-digit rate.
+            for run in shapes[slot.value].text_frame.paragraphs[0].runs:
+                limit = Pt(10 if 'kg/km' in run.text else 20)
+                if run.font.size and run.font.size > limit:
+                    run.font.size = limit
         if getattr(statistics[index], 'statistic_id', None) == AUTONOMY_ID:
             shapes[slot.value].name = AUTONOMY_ID
         if len(display) > 22:
@@ -2230,9 +2243,9 @@ def _profile_powerpoint_config(
             _slide(
                 slide_8,
                 "plot_pair",
-                _slide_8_title(slide_8, is_hybrid),
+                _slide_8_title(slide_8),
                 _slide_8_subtitle(slide_8, is_hybrid),
-                body=(_slide_8_body(slide_8, is_hybrid),),
+                body=_slide_8_body(slide_8),
             ),
             _slide(
                 slide_config("traction_auxiliaries"),
@@ -2307,12 +2320,10 @@ def _slide_8_definition(excel_result: ProfileExcelReportResult, definition: Any)
     return replace(definition, statistics=statistics, plots=plots)
 
 
-def _slide_8_title(definition: Any, is_hybrid: bool) -> str:
+def _slide_8_title(definition: Any) -> str:
     if definition.plots == ("auxiliaries_energy_consumption", "tyres_energy_consumption"):
         return "Auxiliary and Tyre Energy Demand"
-    if is_hybrid:
-        return "Agrochemical and Battery Behaviour"
-    return "Agrochemical & Battery Behaviour"
+    return "Payload & Battery Behaviour"
 
 
 def _slide_8_subtitle(definition: Any, is_hybrid: bool) -> str:
@@ -2321,12 +2332,10 @@ def _slide_8_subtitle(definition: Any, is_hybrid: bool) -> str:
     return "Profile-supported system interaction from the active source data"
 
 
-def _slide_8_body(definition: Any, is_hybrid: bool) -> str:
+def _slide_8_body(definition: Any) -> tuple[str, ...]:
     if definition.plots == ("auxiliaries_energy_consumption", "tyres_energy_consumption"):
-        return "Remaining-load source is inactive/all-zero; this slide substitutes configured auxiliary and tyre energy demand."
-    if is_hybrid:
-        return "Remaining agrochemical mass is shown only when active in the deterministic hybrid profile data."
-    return "Remaining agrochemical mass is shown only when active in the deterministic profile data."
+        return ("Remaining-load source is inactive/all-zero; this slide substitutes configured auxiliary and tyre energy demand.",)
+    return ()
 
 
 def _profile_statistics_as_powerpoint_statistics(excel_result: ProfileExcelReportResult) -> StatisticsResult:
@@ -2335,7 +2344,7 @@ def _profile_statistics_as_powerpoint_statistics(excel_result: ProfileExcelRepor
         _canonical_metric_as_powerpoint_item(metric)
         for metric in (*canonical, *build_soil_powerpoint_metrics(excel_result, canonical))
     ]
-    reporting_rows = (reporting_metric_rows(excel_result.statistics_result, excel_result.report_metadata)
+    reporting_rows = (presentation_reporting_rows(excel_result.statistics_result, excel_result.report_metadata)
                       if getattr(excel_result, 'report_metadata', None) is not None else ())
     for item in reporting_rows:
         metric = CanonicalReportMetric(
@@ -2611,7 +2620,7 @@ def _write_profile_manifest(result: ProfilePowerPointReportResult) -> None:
         "machine_specifications": result.excel_result.report_metadata.machine_specifications,
         "metadata_warnings": result.excel_result.report_metadata.warnings,
         "diagnostic_records": diagnostic_records(result.excel_result.statistics_result.diagnostics),
-        "reporting_metrics": reporting_metric_rows(result.excel_result.statistics_result, result.excel_result.report_metadata),
+        "reporting_metrics": presentation_reporting_rows(result.excel_result.statistics_result, result.excel_result.report_metadata),
         "agro_reporting": result.excel_result.statistics_result.reporting_agro.to_dict() if result.excel_result.statistics_result.reporting_agro else None,
         "safe_output_stem": result.presentation_path.stem,
         "source_file": str(result.excel_result.dataset.source_path),

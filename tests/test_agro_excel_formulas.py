@@ -9,7 +9,7 @@ import pytest
 
 from test_profile_math import _channel
 from test_sergio_october_15 import dataset_for, profile_for, profile_path, csv_for, remove_channel
-from vsm_postprocessing.agro_excel_formulas import write_agro_statistics_formulas
+from vsm_postprocessing.agro_excel_formulas import excel_reporting_rows, write_agro_statistics_formulas
 from vsm_postprocessing.agro_reporting import calculate_reporting_kpis, reporting_metric_rows
 from vsm_postprocessing.excel_formulas import save_report_workbook
 from vsm_postprocessing.excel_report_engine import _bind_agro_excel_sources, generate_profile_excel_report
@@ -37,9 +37,59 @@ def build_book(data, profile, inputs=None):
     write_agro_statistics_formulas(book, result, metadata)
     start = len(result.statistics) + len(result.kpis) + 8
     cells = {item['metric_id']: book['Statistics'].cell(row, 3)
-             for row, item in enumerate(reporting_metric_rows(result, metadata), start)
-             if item['metric_id'] in IDS}
+             for row, item in enumerate(excel_reporting_rows(result, metadata), start)}
     return book, result.reporting_agro, cells
+
+
+@pytest.mark.parametrize('distance,mass,span,change', [
+    ([200, 300, 600, 1100, 1600], [5, 5, 35, 85, 185], 1000, 120),
+    ([0, 300, 450], [1000, 700, 500], 450, -500),
+    ([0, 250, 250, 450, 600, 750], [0, 250, 250, 450, 450, 600], 450, 450),
+    ([0, 250, 350, 1100, 1200], [100, 100, 200, 950, 1050], 950, 950),
+    ([0, 0, 300, 1200], [10, 25, 55, 235], 1000, 170),
+    ([0, 500, 1000, 1000, 1200], [0, 50, 100, 100, 160], 1000, 100),
+    ([0, 300, 600], [100, 100, 100], None, None),
+])
+def test_first_working_distance(tmp_path, distance, mass, span, change):
+    data = dataset_for('electric', np.arange(len(mass)))
+    data.values[:, data.channel_index('track_distance')] = distance
+    data.values[:, data.channel_index('agrochemical_discharge_force')] = -9.81*np.array(mass)
+    book, agro, cells = build_book(data, profile_for('electric'),
+        {'density_kg_per_L': 1.25, 'density_provenance': 'Test density'})
+    window = agro.working_window
+    if span is None:
+        assert window['reason']
+    else:
+        assert window['distance_m'] == pytest.approx(span)
+        assert window['mass_change_kg'] == pytest.approx(change)
+    path = tmp_path/'working.xlsx'
+    save_report_workbook(book, path)
+    cached = load_workbook(path, data_only=True)
+    try:
+        for key, scale in [('payload_working_mass_rate_kg_per_m', 1),
+                           ('payload_working_mass_rate_kg_per_km', 1000),
+                           ('payload_working_volume_rate_L_per_m', 1/1.25)]:
+            assert cells[key].data_type == 'f'
+            value = cached['Statistics'][cells[key].coordinate].value
+            assert value == ('N/A' if span is None else pytest.approx(change/span*scale))
+    finally:
+        cached.close()
+
+
+@pytest.mark.parametrize('fault', ['reset', 'clock'])
+def test_smooth_working_segment_requires_a_valid_clock_and_reset(fault):
+    data = dataset_for('electric', np.arange(4))
+    data.values[:, data.channel_index('agrochemical_discharge_force')] = -9.81*np.arange(4)
+    if fault == 'reset':
+        data.channels.append(_channel('reset', 'Simulation_Reset', '-', len(data.channels)+1))
+        data.values = np.column_stack((data.values, [0, 0, 1, 0]))
+    else:
+        data.values[-1, data.channel_index('track_time')] = 2
+    profile = replace(profile_for('electric'), math_channels=(), statistics=(), kpis=())
+    stats = calculate_profile_statistics(data, profile)
+    agro = calculate_reporting_kpis(stats, resolve_report_metadata('Clock.csv', profile))
+    assert agro.net_mass_rate.value is not None
+    assert fault in agro.working_window['reason']
 
 
 @pytest.mark.parametrize('mass,direction,expected', [
@@ -65,6 +115,58 @@ def test_signed_tank_rates_and_mixed_cancellation(mass, direction, expected):
         assert agro.rate.value == pytest.approx(expected / 1.25)
     for metric in (agro.mass_rate, agro.rate):
         assert 'OR(SUMPRODUCT' in cells[metric.metric_id].value
+
+
+@pytest.mark.parametrize('reverse', (False, True))
+def test_observed_cycles_use_travelled_distance_and_preserve_transfer_guard(tmp_path, reverse):
+    mass = np.r_[np.arange(51), 26, 0, np.arange(1, 51), 25, 0, 1, 2]
+    if reverse:
+        mass = 50 - mass
+    data = dataset_for('electric', np.arange(len(mass)))
+    data.values[:, data.channel_index('track_distance')] = np.linspace(3000, 5000, len(mass))
+    data.values[:, data.channel_index('agrochemical_discharge_force')] = -9.81 * mass
+    book, agro, cells = build_book(data, profile_for('electric'))
+    assert agro.net_mass_rate.value is agro.mass_rate.value is agro.rate.value is None
+    expected = (1, 50, 51) if reverse else (-1, 51, 50)
+    assert [m.value for m in agro.observed_rates] == pytest.approx(expected)
+    assert all(m.interpretation_status == 'assumed' for m in agro.observed_rates)
+    path = tmp_path / 'cycle.xlsx'
+    save_report_workbook(book, path)
+    cached = load_workbook(path, data_only=True)
+    try:
+        for metric, value in zip(agro.observed_rates, expected):
+            cell = cells[metric.metric_id]
+            assert cell.data_type == 'f' and 'SUMPRODUCT' in cell.value
+            assert cached['Statistics'][cell.coordinate].value == pytest.approx(value)
+    finally:
+        cached.close()
+
+
+@pytest.mark.parametrize('fault', ('single_drop', 'clock', 'time_gap', 'distance', 'reset', 'invalid_reset'))
+def test_ambiguous_window_does_not_get_a_cycle_card(fault):
+    mass = np.r_[np.arange(51), 26, np.arange(40)]
+    if fault != 'single_drop':
+        mass[-1] = 0
+    data = dataset_for('electric', np.arange(len(mass)))
+    data.values[:, data.channel_index('agrochemical_discharge_force')] = -9.81 * mass
+    if fault == 'clock':
+        time = data.values[:, data.channel_index('track_time')]
+        time[-1] = time[-2]
+    if fault == 'time_gap':
+        data.values[-1, data.channel_index('track_time')] += 1000
+    if fault == 'distance':
+        data.values[-1, data.channel_index('track_distance')] = 0
+    if fault in {'reset', 'invalid_reset'}:
+        data.channels.append(_channel('reset', 'Simulation_Reset', '-', len(data.channels)+1))
+        reset = np.zeros(len(mass))
+        reset[2] = 1 if fault == 'reset' else np.nan
+        data.values = np.column_stack((data.values, reset))
+    profile = replace(profile_for('electric'), math_channels=(), statistics=(), kpis=())
+    stats = calculate_profile_statistics(data, profile)
+    agro = calculate_reporting_kpis(stats, resolve_report_metadata('Test.csv', profile))
+    assert not agro.observed_rates
+    assert agro.net_mass_rate.value is None
+    assert agro.working_window["reason"]
 
 
 @pytest.mark.parametrize('kind', ('electric', 'hybrid', 'diesel'))
@@ -113,6 +215,17 @@ def test_all_three_values_have_formulas_and_matching_caches(tmp_path, kind, coun
         assert density.value == 1.2 and density.coordinate in cells[IDS[1]].value.replace('$', '')
         assert agro.capacity.value == pytest.approx(713)
         assert agro.mass_rate.value == pytest.approx(630/300)
+        for key, expected_value in (('payload_working_mass_rate_kg_per_m', -630/300),
+                                    ('payload_working_mass_rate_kg_per_km', -1000*630/300),
+                                    ('payload_working_volume_rate_L_per_m', -630/(300*1.2)),
+                                    ('payload_net_mass_rate_kg_per_m', -630/300),
+                                    ('payload_net_mass_rate_kg_per_km', -1000*630/300),
+                                    ('payload_mass_increase_kg_per_m', 0),
+                                    ('payload_mass_decrease_kg_per_m', -630/300),
+                                    ('payload_net_volume_rate_L_per_m', -630/(300*1.2))):
+            assert cells[key].data_type == 'f'
+            assert cached['Statistics'][cells[key].coordinate].value == pytest.approx(expected_value)
+        assert agro.net_mass_rate.value == pytest.approx(630/.317)
         assert agro.rate.value == pytest.approx(630/(1.2*300))
         assert formulas.calculation.calcMode == 'auto'
         assert formulas.calculation.fullCalcOnLoad and not formulas.calculation.forceFullCalc
@@ -197,6 +310,9 @@ def test_existing_volumetric_modes_keep_their_actual_source(direct_mode, tmp_pat
         assert 'Agro Mass Source' not in cell.value
         assert agro.capacity.value is None
         assert agro.rate.label == 'Agro Volumetric Throughput'
+        public_cell = cells['payload_volumetric_throughput_L_per_m']
+        assert public_cell.value == '=' + cell.coordinate
+        assert 'payload_net_volume_rate_L_per_m' not in cells
     finally:
         cached.close()
 

@@ -170,7 +170,7 @@ def test_profile_powerpoint_slide_titles_are_profile_conditional(electric_report
         "Battery & Electrical Energy System",
         "Battery Power & Energy Recovery",
         "Energy Consumption & Estimated Range",
-        "Agrochemical & Battery Behaviour",
+        "Payload & Battery Behaviour",
         "Traction, EDU & Auxiliary Energy Demand",
         "Road Profile",
         "Wheel Steering Angles",
@@ -209,7 +209,7 @@ def test_profile_powerpoint_uses_profile_kpis_and_omits_legacy_leakage(electric_
     assert f"{values['battery_power_rms']:.2f} kW" in text
     assert f"{values['distance_km_last']:.2f} km" in text
     assert f"{values['chassis_speed_max']:.2f} kph" in text
-    assert "Agrochemical & Battery Behaviour" in text
+    assert "Payload & Battery Behaviour" in text
     assert "Auxiliary and Tyre Energy Demand" not in text
     assert "Generator" not in text
     assert "Fuel" not in text
@@ -277,7 +277,7 @@ def test_profile_powerpoint_plot_ids_and_manifest_are_deterministic(electric_rep
     assert hybrid_manifest["slides"][10]["plots"] == ["wheel_steering_angles"]
     assert electric_manifest["slides"][6]["title"] == "Energy Consumption & Estimated Range"
     assert hybrid_manifest["slides"][6]["title"] == "Range Extender and Generator"
-    assert electric_manifest["slides"][7]["title"] == "Agrochemical & Battery Behaviour"
+    assert electric_manifest["slides"][7]["title"] == "Payload & Battery Behaviour"
     assert electric_manifest["slides"][11]["title"] == "Simulation Summary"
 
 
@@ -350,9 +350,9 @@ def test_profile_powerpoint_preserves_final_reference_text_runs(electric_report,
     ]
     assert len({style[3] for style in _run_styles(slide_10_banner)}) >= 3
     assert "post-processing tool" in list(electric.slides[11].shapes)[31].text.lower()
-    assert list(electric.slides[11].shapes)[31].text.endswith("v1.5.2")
+    assert list(electric.slides[11].shapes)[31].text.endswith("v1.5.4")
     assert "post-processing tool" in list(hybrid.slides[11].shapes)[31].text.lower()
-    assert list(hybrid.slides[11].shapes)[31].text.endswith("v1.5.2")
+    assert list(hybrid.slides[11].shapes)[31].text.endswith("v1.5.4")
     hybrid_slide_10_text = "\n".join(
         shape.text for shape in hybrid.slides[9].shapes if getattr(shape, "text", "").strip()
     )
@@ -577,7 +577,7 @@ def test_profile_powerpoint_latest_caiman_hybrid_uses_dynamic_identity(tmp_path:
     assert _slide_titles(report.presentation_path)[0] == "Caiman SP Hybrid"
     assert "RoboSprayer Hybrid" not in text
     assert "Caiman SP Hybrid" in text
-    assert "v1.5.2" in text
+    assert "v1.5.4" in text
     assert "The range extender becomes active at approximately 15 min, with generator power reaching 80 kW." in text
     assert "Range-extender activity is derived from non-zero resolved engine/generator statistics." not in text
     values = {item.definition.statistic_id: item.value for item in report.excel_result.statistics_result.statistics}
@@ -587,7 +587,7 @@ def test_profile_powerpoint_latest_caiman_hybrid_uses_dynamic_identity(tmp_path:
     prs = Presentation(report.presentation_path)
     assert len(prs.slides) == 12
     slide_8_text = [shape.text.strip() for shape in prs.slides[7].shapes if getattr(shape, "text", "").strip()]
-    for label in ("AGRO CAPACITY (INFERRED)", "NET AGRO CHARGE/DISCHARGE RATE", "FINAL BATTERY SOC", "FUEL CONSUMPTION", "DRIVE CYCLE TIME"):
+    for label in ("MAXIMUM PAYLOAD", "PAYLOAD LOADING/UNLOADING RATE", "FINAL BATTERY SOC", "FUEL CONSUMPTION", "DRIVE CYCLE TIME"):
         assert label in slide_8_text
     assert "FUEL\nCONSUMPTION" not in text
     assert "ROAD HEIGHT NOT AVAILABLE" in text
@@ -829,7 +829,7 @@ def test_all_generated_slides_share_electric_visual_system(request, fixture_name
         assert len(logos) == 1, index + 1
         assert hashlib.sha256(logos[0].image.blob).hexdigest() == expected_hash
         assert logos[0].width == _ASTAUTO_LOGO_WIDTH
-        footer = _find_text_shape(slide, "VSM ENGINEERING   \u00b7   POST-PROCESSING TOOL  v1.5.2")
+        footer = _find_text_shape(slide, "VSM ENGINEERING   \u00b7   POST-PROCESSING TOOL  v1.5.4")
         assert footer.left == 548640 and footer.top == 6419088
         assert _first_run_font(footer).name == "Calibri"
         if index not in (9, 10):
@@ -837,8 +837,8 @@ def test_all_generated_slides_share_electric_visual_system(request, fixture_name
             report = result.powerpoint_result.powerpoint_result
             statistics = {item.statistic_id: item for item in report.statistics_result.statistics}
             values = {" ".join(shape.text.split()) for shape in slide.shapes if shape.has_text_frame}
-            from vsm_postprocessing.agro_reporting import reporting_metric_rows
-            reporting = {row['metric_id']: row['display'] for row in reporting_metric_rows(result.excel_result.statistics_result, result.report_metadata)}
+            from vsm_postprocessing.agro_reporting import presentation_reporting_rows
+            reporting = {row['metric_id']: row['display'] for row in presentation_reporting_rows(result.excel_result.statistics_result, result.report_metadata)}
             for metric_id in report.config.slides[index].statistic_ids:
                 if metric_id in statistics:
                     expected = reporting.get(metric_id, _format_statistic_value(statistics[metric_id]))

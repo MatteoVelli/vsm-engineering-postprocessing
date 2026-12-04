@@ -102,7 +102,12 @@ def diesel_powerpoint_config(result: ppt.ProfileExcelReportResult, *, output_fil
         if (slide_id in _OPTIONAL_SLIDES and not plot_ids
                 and not (slide_id == "diesel_thermal" and profile.metadata.excel_template)):
             continue
-        reporting = ppt.reporting_metric_rows(result.statistics_result, result.report_metadata) if slide_id == 'executive_results' else []
+        reporting = ppt.presentation_reporting_rows(result.statistics_result, result.report_metadata) if slide_id == 'executive_results' else []
+        if reporting:
+            agro = result.statistics_result.reporting_agro
+            if agro:
+                hidden = {agro.net_mass_rate.metric_id, *(m.metric_id for m in agro.observed_rates)}
+                reporting = [row for row in reporting if row['metric_id'] not in hidden]
         slides.append({
             "slide_id": slide_id, "type": kind, "title": title or result.report_metadata.report_title,
             "subtitle": subtitle, "statistics": [s for s in definition.statistics if s in statistics] + [row['metric_id'] for row in reporting if row['metric_id'] not in {'agro_mass_discharge_rate_kg_per_m', 'agro_discharge_rate_L_per_m'}],
@@ -184,7 +189,8 @@ def build_diesel_powerpoint(
         raise ppt.PowerPointReportError("Diesel requires the approved ten-slide Astauto template")
     statistics_result = _statistics(excel_result)
     statistics = {s.statistic_id: s for s in statistics_result.statistics}
-    plots = {p.plot_id: p for p in excel_result.plotting_result.rendered_plots}
+    plotting_result = ppt._profile_powerpoint_plots(excel_result, output_dir)
+    plots = {p.plot_id: p for p in plotting_result.rendered_plots}
     assets = Path(plot_assets_dir).resolve()
     original_slides = list(prs.slides)
     # Diesel removes template shapes while replacing controls and thermal plots;
@@ -243,19 +249,17 @@ def build_diesel_powerpoint(
             ppt._set_overview_card_body(shapes[6], "\n".join(definition.body))
         selected = [statistics[s] for s in definition.statistic_ids]
         ppt._replace_kpi_slots(shapes, page, selected, ppt._ELECTRIC_LAYOUT,
-                               display_overrides={row['metric_id']: row['display'] for row in ppt.reporting_metric_rows(excel_result.statistics_result, excel_result.report_metadata)})
+                               display_overrides={row['metric_id']: row['display'] for row in ppt.presentation_reporting_rows(excel_result.statistics_result, excel_result.report_metadata)})
         for slot, stat in zip(ppt._ELECTRIC_LAYOUT.kpi_slots[page], selected):
             if stat.placement_group != 'reporting':
                 ppt._set_value_text_preserve_runs(shapes[slot.value], _display(stat))
         _replace_plots(slide, shapes, page, definition.plot_ids, plots, assets, prs.slide_width)
         if page == 3:
             agro = excel_result.statistics_result.reporting_agro
-            text = ('Capacity: observed ' + agro.capacity.status + ' mass [kg]; not nominal tank capacity. See source policy and quality warnings.'
-                    if agro and agro.capacity.value is not None else 'Agro mass unavailable: ' + (agro.capacity.reason if agro else 'source not configured'))
-            if agro and agro.net_mass_rate and agro.net_mass_rate.value is None:
-                text += '\nAgro Charge/Discharge Rate unavailable: ' + agro.net_mass_rate.reason + '.'
             _remove(shapes[37])
-            ppt._add_text_box(slide, text, Inches(.6), Inches(6.32), Inches(12.13), Inches(.46), font_size=10, color=ppt.RGBColor.from_string('D8E4FF'))
+            warning = agro.working_window['reason'] if agro else 'Payload mass source unavailable.'
+            if warning:
+                ppt._add_text_box(slide, warning, Inches(.6), Inches(6.32), Inches(12.13), Inches(.46), font_size=10, color=ppt.RGBColor.from_string('D8E4FF'))
         if page in (5, 6, 7, 8, 9):
             picture = shapes[1]
             rect = picture.left, picture.top, picture.width, picture.height
@@ -307,7 +311,7 @@ def build_diesel_powerpoint(
         presentation_path=path, manifest_path=Path(output_dir) / "powerpoint_report_manifest.json",
         summary_path=Path(output_dir) / "powerpoint_report_summary.txt", plot_assets_dir=assets,
         config_path=config_path, config=config, statistics_result=statistics_result,
-        plotting_result=excel_result.plotting_result,
+        plotting_result=plotting_result,
         supplemental_kpis=ppt._rendered_supplemental_kpis(prs, config),
     )
     ppt._write_powerpoint_metadata(result)

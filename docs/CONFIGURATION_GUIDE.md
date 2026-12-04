@@ -212,11 +212,28 @@ as `user_provided`, and displays it in the seventh battery-system PowerPoint car
 Blank input displays N/A. No preset pack mass is inferred; Diesel needs no pack.
 An explicitly supplied status/provenance remains available through configuration.
 
-The Net Agro Charge/Discharge Rate (`agro_discharge_rate_kg_per_km`) divides
+The legacy discharge metric (`agro_discharge_rate_kg_per_km`) divides
 initial minus final remaining mass [kg] by final cumulative distance [km].
 Positive values indicate emptying and negative values indicate filling. Mixed
-windows are labelled and retain their net result, including cancellation. The
+windows that pass quality checks retain their net result, including cancellation.
+With at least five nonzero sample steps, a step exceeding 20 times their median
+absolute size flags a discontinuity. Check the physical source and operating
+window before interpreting a drop as an unload. Metadata records the number of
+flagged mass steps and the largest step with its distance interval. The
 vehicle must travel a positive distance. A nonzero starting counter is flagged.
+For repeated abrupt drops and gradual rises, the working direction is loading.
+Repeated abrupt refills and gradual falls indicate unloading. A one-direction
+trace uses its observed direction. Mixed traces without a clear working direction,
+isolated unexplained jumps, invalid time or distance, and active or invalid reset
+signals leave the working rate unavailable. Selection uses the mapped mass signal
+as a proxy for working activity. A moving flat interval, reversal, or mass change
+at standstill ends the segment. Unchanged samples at standstill add no distance.
+The working rate is (final minus initial mass) / working distance on the first
+such segment, stopping at 1,000 m or its earlier end. Mass is interpolated at the
+distance limit. Excel and PowerPoint share this rule. The trace records sample
+indices, distances, endpoint masses and the assumed direction; a reason is
+recorded when the rate is unavailable. Re-export when the source or operating
+pattern changes so the generator re-evaluates signal quality and working direction.
 The reporting mass policy uses either a mapped kg channel directly or the mapped
 force in N divided by −9.81. The separate legacy Diesel MATH channel retains its
 template gravity of 9.80665 m/s².
@@ -230,11 +247,10 @@ alias are compatible; supply only one. Density must be positive, finite and
 documented. Trusted cumulative chemical volume takes priority over integrated
 volumetric flow, then supported remaining mass with density. Fuel channels are
 not chemical volume sources. Direct volume and flow retain their configured
-positive transfer convention. For mass-derived rates, kg/m uses the change
-in remaining mass divided by end-minus-start distance in metres. L/m divides
-that result by density in kg/L. Missing density leaves kg/m available. Mixed
-mass trends or abrupt jumps suppress both per-metre mass-derived rates.
-Agro Capacity reports the maximum observed remaining mass from the selected source.
+positive transfer convention. For mass-derived volume, L/m divides the signed working
+rate in kg/m by density in kg/L. Excel retains whole-route rises and falls as
+separate metrics. Legacy full-route rates retain their original definitions and IDs.
+Maximum Payload reports the maximum observed remaining mass from the selected source.
 Detailed source, status and warnings are in Statistics and report metadata.
 
 ### Motor torque and power (4 November 2026)

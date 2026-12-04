@@ -140,7 +140,7 @@ def test_future_machine_cross_format_source_values_and_provenance(tmp_path, kind
     canonical = next(s for s in series if s.semantic_name == 'reporting_agro_mass')
     assert canonical.max_value == pytest.approx(871) and canonical.min_value == pytest.approx(57)
     rendered = next(p for p in result.excel_result.plotting_result.rendered_plots if p.plot_id == agro_plot)
-    assert any('Remaining Mass' in label for label in rendered.legend_labels)
+    assert any('Payload Mass' in label for label in rendered.legend_labels)
     assert all('Capacity' not in label for label in rendered.legend_labels)
     wb = load_workbook(result.report_path, data_only=True)
     formulas = load_workbook(result.report_path, data_only=False)
@@ -161,6 +161,10 @@ def test_future_machine_cross_format_source_values_and_provenance(tmp_path, kind
         assert mass_sheet.replace("'", "''") in frows['agro_discharge_rate_kg_per_km'][2].value
         assert formulas[mass_sheet][f'{mass_column}5'].data_type == 'f'
         charts = formulas.worksheets[0]._charts
+        if kind in {'electric', 'hybrid'}:
+            titles = {''.join(r.t for p in chart.title.tx.rich.p for r in p.r) for chart in charts}
+            assert rendered.title == 'Payload Mass vs Distance'
+            assert rendered.title in titles
         refs = [s.yVal.numRef.f for chart in charts for part in chart._charts for s in part.series]
         assert any(mass_sheet.replace("'", "''") in ref and mass_column in ref for ref in refs)
     finally:
@@ -169,7 +173,12 @@ def test_future_machine_cross_format_source_values_and_provenance(tmp_path, kind
     assert manifest['agro_reporting'] == agro.to_dict()
     prs = Presentation(result.presentation_path)
     text = '\n'.join(s.text for slide in prs.slides for s in slide.shapes if s.has_text_frame)
-    assert '871.00 kg' in text and agro.capacity.label.upper() in text
+    assert '871.00 kg' in text and agro.capacity.label.upper().removesuffix(' (INFERRED)') in text
+    if source_kind == 'force_inference':
+        assert 'maximum payload (inferred)' not in text.lower()
+        ppt_plot = next(p for p in result.powerpoint_result.powerpoint_result.plotting_result.rendered_plots if p.plot_id == agro_plot)
+        assert 'Payload Mass' in ppt_plot.legend_labels
+        assert 'Payload Mass (inferred)' in rendered.legend_labels
     for slide in prs.slides:
         notes = json.loads(slide.notes_slide.notes_text_frame.text)
         assert notes['agro_reporting'] == agro.to_dict()

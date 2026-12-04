@@ -41,8 +41,9 @@ from .profile_math import DEFAULT_PROFILE_MATH_CONSTANTS, ProfileMathResult, cal
 from .profile_plotting import ProfilePlottingResult, render_profile_plots, _prepare_plot_definition
 from .profile_statistics import ProfileStatisticsResult, build_canonical_report_metrics, calculate_profile_statistics
 from .report_metadata import ReportMetadata, resolve_report_metadata
-from .agro_reporting import calculate_reporting_kpis, reporting_metric_rows
-from .agro_excel_formulas import write_agro_statistics_formulas
+from .agro_reporting import calculate_reporting_kpis
+from .agro_excel_formulas import (WORK_PER_KM, WORK_PER_M, WORK_VOLUME, excel_reporting_rows,
+                                  write_agro_statistics_formulas)
 from .report_profile import ProfileResolutionResult, ReportingProfile, load_reporting_profile, resolve_profile
 from .report_selection import ProfileReportSelection, select_profile
 from .statistics_engine import StatisticResult, StatisticsResult, calculate_statistics, compute_statistic
@@ -1025,7 +1026,7 @@ def _write_profile_workbook(
 
     from .profile_kpi_formulas import write_profile_kpi_formulas
     compiler = write_profile_kpi_formulas(workbook, report, statistics_result, report_channels)
-    write_agro_statistics_formulas(workbook, statistics_result, report_metadata)
+    write_agro_statistics_formulas(workbook, statistics_result, report_metadata, report_channels)
     if autonomy_cell is not None:
         compiler.write_autonomy(autonomy_cell)
     _write_torque_maps_sheet(workbook, plotting_result, excel_plot_ids)
@@ -1571,23 +1572,13 @@ def _write_profile_right_summary(
         item.definition.kpi_id: f"'Statistics'!C{row}"
         for row, item in enumerate(statistics_result.kpis, start=len(statistics_result.statistics) + 5)
     })
-    extra_rows = reporting_metric_rows(statistics_result, report_metadata)
+    extra_rows = excel_reporting_rows(statistics_result, report_metadata)
     extra_start = len(statistics_result.statistics) + len(statistics_result.kpis) + 8
     extras = {item['metric_id']: (item, f"'Statistics'!C{extra_start + index}")
-              for index, item in enumerate(extra_rows)}
-    items = _profile_right_summary_items(statistics_result)
-    for item in items:
-        if item['metric_id'] == 'agrochemical_discharge_max' and 'agro_capacity_observed_kg' in extras:
-            extra, reference = extras['agro_capacity_observed_kg']
-            # Keep the fixed-width summary header legible; the observed-load
-            # qualification and complete source definition live in Statistics.
-            item.update(label=_summary_label(extra['label'], extra['unit']),
-                        value=extra['value'] if extra['value'] is not None else 'N/A', reference=reference,
-                        number_format=extra['number_format'])
-    existing_capacity = any(item['metric_id'] == 'agrochemical_discharge_max' for item in items)
+              for index, item in enumerate(extra_rows) if not item.get('compatibility_only')}
+    items = [item for item in _profile_right_summary_items(statistics_result)
+             if item['metric_id'] != 'agrochemical_discharge_max' or statistics_result.reporting_agro is None]
     for extra, reference in extras.values():
-        if extra['metric_id'] == 'agro_capacity_observed_kg' and existing_capacity:
-            continue
         value = extra['display'] if extra['metric_id'] == 'battery_mass_kg' else extra['value'] if extra['value'] is not None else 'N/A'
         label = extra['label'] if extra['metric_id'] == AUTONOMY_ID else _summary_label(extra['label'], extra['unit'])
         items.append({'metric_id': extra['metric_id'], 'label': label,
@@ -1607,26 +1598,19 @@ def _write_profile_right_summary(
             if autonomy.reason:
                 value.comment = Comment('At generation: ' + autonomy.reason, 'Astauto')
             sheet.column_dimensions[get_column_letter(col)].width = 55
-        elif item['metric_id'] == 'agro_discharge_rate_L_per_m':
+        elif item['metric_id'] == WORK_VOLUME:
             inputs = report_metadata.reporting_inputs
             hint, fallback = 'See Statistics', '"See Statistics"'
             if not inputs.agro_volume_source and not inputs.agro_flow_source:
-                mass_row, mass_ref = extras['agro_mass_discharge_rate_kg_per_m']
+                mass_row, mass_ref = extras[WORK_PER_M]
                 fallback = f'IF(ISNUMBER({mass_ref}),"Check density (kg/L)",{fallback})'
                 if mass_row['value'] is not None:
                     hint = 'Check density (kg/L)'
             note = sheet.cell(start_row + 2, col)
             write_formula(note, f'=IF(ISNUMBER({reference}),"",{fallback})', hint if item['value'] == 'N/A' else '')
             note.alignment = Alignment(horizontal='center')
-        elif item['metric_id'] == 'agro_discharge_rate_kg_per_km':
-            name_ref = reference.replace("!C", "!B")
-            write_formula(label, f'={name_ref}&" [kg/km]"', item['label'])
-            note = sheet.cell(start_row + 2, col)
-            hint = ('See Statistics' if item['value'] == 'N/A' else
-                    'Mixed: net can cancel' if '(mixed)' in item['label'] else 'Per final distance counter')
-            write_formula(note, f'=IF(ISNUMBER({reference}),IF(RIGHT({name_ref},7)="(mixed)",'
-                                f'"Mixed: net can cancel","Per final distance counter"),"See Statistics")', hint)
-            note.alignment = Alignment(horizontal='center')
+        elif item['metric_id'] in {WORK_PER_M, WORK_PER_KM}:
+            label.comment = Comment(extras[item['metric_id']][0]['definition'], 'Astauto')
         label.fill = label_fill
         label.font = white_bold
         label.border = border
@@ -1637,7 +1621,7 @@ def _write_profile_right_summary(
         if 'number_format' in item:
             # New fields may extend beyond the template's pre-sized summary grid.
             dimension = sheet.column_dimensions[get_column_letter(col)]
-            minimum_width = 28 if 'Charge/Discharge' in item['label'] or 'Volumetric Throughput' in item['label'] else 18
+            minimum_width = 31 if item['metric_id'].startswith('payload_') else 18
             dimension.width = max(dimension.width or 13, minimum_width)
 
 
@@ -1799,7 +1783,7 @@ def _write_profile_plots_on_report_sheet(
         col = start_col + (index % _PROFILE_PLOT_COLUMNS) * (
             _PROFILE_PLOT_SPAN_COLUMNS + _PROFILE_PLOT_GAP_COLUMNS
         )
-        title = _client_plot_title(plot.plot_id, plot.title)
+        title = plot.title
         profile_definition = next(item for item in plotting_result.profile.plots if item.plot_id == plot.plot_id)
         definition, _ = _prepare_plot_definition(
             profile_definition, plotting_result.channels_by_semantic_name,
@@ -1977,12 +1961,6 @@ def _client_kpi_label(kpi_id: str, display_name: str | None) -> str:
     return display_name or kpi_id.replace("_", " ").title()
 
 
-def _client_plot_title(plot_id: str, title: str) -> str:
-    if plot_id == "agrochemical_discharge_and_charge_vs_time":
-        return "Remaining Agrochemical Mass and Battery SOC Vs Time"
-    return title
-
-
 def _write_profile_statistics_sheet(
     sheet: Any,
     statistics_result: ProfileStatisticsResult,
@@ -2011,6 +1989,8 @@ def _write_profile_statistics_sheet(
         cell.font = Font(bold=True)
         cell.border = border
     for row, item in enumerate(statistics_result.statistics, start=2):
+        if item.definition.statistic_id == 'agrochemical_discharge_max' and statistics_result.reporting_agro is not None:
+            sheet.row_dimensions[row].hidden = True
         values = [
             item.definition.statistic_id,
             item.target_channel,
@@ -2058,7 +2038,7 @@ def _write_profile_statistics_sheet(
         cell.fill, cell.font = kpi_fill, white_bold
     sheet.merge_cells(start_row=extra_start - 1, start_column=7, end_row=extra_start - 1, end_column=10)
     autonomy_cell = None
-    for row, item in enumerate(reporting_metric_rows(statistics_result, report_metadata), extra_start):
+    for row, item in enumerate(excel_reporting_rows(statistics_result, report_metadata), extra_start):
         value = item['display'] if item['metric_id'] == 'battery_mass_kg' else item['value'] if item['value'] is not None else 'N/A'
         for col, text in enumerate([item['metric_id'], item['label'], value, item['unit'], item['status'],
                                     item['source'], item['definition'] + '; ' + item['reason']], 1):
@@ -2072,9 +2052,12 @@ def _write_profile_statistics_sheet(
                 part for part in (item['definition'], item['reason'], item['warning']) if part)
         sheet.merge_cells(start_row=row, start_column=7, end_row=row, end_column=10)
         sheet.row_dimensions[row].height = 84
+        sheet.row_dimensions[row].hidden = bool(item.get('compatibility_only'))
     sheet.freeze_panes = "A2"
     for col in range(1, 11):
         sheet.column_dimensions[get_column_letter(col)].width = 22
+    sheet.column_dimensions['A'].width = 38
+    sheet.column_dimensions['B'].width = 34
     return autonomy_cell
 
 
@@ -2359,7 +2342,7 @@ def _profile_manifest(
         "configuration_detection": result.report_metadata.configuration_detection,
         "machine_specifications": result.report_metadata.machine_specifications,
         "metadata_warnings": result.report_metadata.warnings,
-        "reporting_metrics": reporting_metric_rows(result.statistics_result, result.report_metadata),
+        "reporting_metrics": excel_reporting_rows(result.statistics_result, result.report_metadata),
         "agro_reporting": result.statistics_result.reporting_agro.to_dict() if result.statistics_result.reporting_agro else None,
         "battery_capacity": result.statistics_result.battery_capacity,
         "source_file": str(source_path),

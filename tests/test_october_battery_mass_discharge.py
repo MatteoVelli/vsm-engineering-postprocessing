@@ -118,7 +118,7 @@ def test_native_report_pipeline_and_battery_geometry(tmp_path, kind, mass):
         reporting_inputs=settings, selection=ProfileReportSelection(plots=()))
     prs = Presentation(report.presentation_path)
     text = '\n'.join(s.text for slide in prs.slides for s in slide.shapes if s.has_text_frame)
-    assert f'{500 / .3 * gravity / 9.81:,.2f} kg/km' in text or f'{500 / .3 * gravity / 9.81:.2f} kg/km' in text
+    assert f'{-500 / .3 * gravity / 9.81:.2f} kg/km' in text
     if kind == 'diesel':
         assert 'BATTERY PACK MASS' not in text
     else:

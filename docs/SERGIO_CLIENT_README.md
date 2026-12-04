@@ -1,7 +1,7 @@
 # ASTAUTO VSM Engineering Post-Processing - Sergio delivery
 
-Version 1.5.2, 2026-11-23
-Package: VSM_Engineering_PostProcessing_v1.5.2_2026-11-23_Sergio_Ready.zip
+Version 1.5.4, 2026-12-04
+Package: VSM_Engineering_PostProcessing_v1.5.4_2026-12-04_Sergio_Ready.zip
 
 ## Replace your previous installation
 
@@ -14,7 +14,7 @@ installation automatically.
 3. Keep the previous ZIP and installation folder as backups. Back up Tool/outputs,
    including ui_runs, and any custom profiles, metadata YAML or reference inputs.
 4. Download and extract the complete ZIP into C:\VSM_PostProcessing\.
-   Open C:\VSM_PostProcessing\VSM_Sergio_v1.5.2\. The two BAT launchers must
+   Open C:\VSM_PostProcessing\VSM_Sergio_v1.5.4\. The two BAT launchers must
    remain beside the Tool folder. Do not run files from inside the ZIP.
 5. Use a fresh local folder outside OneDrive, SharePoint or other sync folders.
    Desktop and Documents may be synced by OneDrive. A short writable local path
@@ -61,17 +61,17 @@ previous installation.
 Diesel charts explicitly titled "Vs Time" or "Time Based" use Time [s]. Other
 ordinary Diesel traces use zero-based Distance [km]; torque maps retain RPM.
 The Diesel torque-map slide has a 0.25-inch gap between its two chart cards.
-Engineering values and approved Electric/Hybrid layouts remain unchanged.
 Editing Excel does not update PowerPoint; regenerate both from the tool.
 
-For tank Charge/Discharge Rate in L/m, open Advanced Configuration, enable
-Override automatically detected reporting information, and enter the tank
-material density in kg/L and its source. The kg/m result remains available
-while density is unknown. Positive signed rates indicate emptying and negative
-rates indicate filling. A configured volume or flow counter is shown as unsigned
-throughput. Harvester-specific force validation awaits a representative export.
+Excel and the Payload & Battery Behaviour slide report the signed payload rate
+over the first 1,000 metres of continuous loading or unloading. A shorter segment
+uses its actual distance. Positive means loading and negative means unloading.
+Connecting roads and abrupt emptying or refill events are excluded. Excel shows
+kg/m and kg/km. To obtain L/m from mass, enter a documented material density
+in kg/L under Advanced Configuration. The maximum payload is the highest value
+observed in the run. Ambiguous source data yields N/A with a reason.
 
-Check the version shown in the application is 1.5.2. Import a familiar VSM file,
+Check the version shown in the application is 1.5.4. Import a familiar VSM file,
 validate its mapped channels, generate both reports and open them. Existing v1.5.0
 reporting inputs remain compatible. Merge your own overrides into copies of the
 new defaults. The autonomy settings are optional. On slides 3 and 8, read the AUTONOMY card together with the cycle qualification above it.

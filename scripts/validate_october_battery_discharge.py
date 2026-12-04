@@ -48,8 +48,9 @@ def main():
             book.close()
         prs = Presentation(result.presentation_path)
         texts = [[s.text for s in slide.shapes if s.has_text_frame] for slide in prs.slides]
-        expected = 'N/A' if net.value is None else f'{net.value:.2f} kg/km'
-        assert any('AGRO DISCHARGE RATE' in page and expected in page for page in texts)
+        visible = rows['payload_working_mass_rate_kg_per_km'][2]
+        expected = 'N/A' if visible == 'N/A' else f'{visible:+.2f} kg/km' if visible else '0.00 kg/km'
+        assert any('PAYLOAD LOADING/UNLOADING RATE' in page and expected in page for page in texts)
         if mass is not None:
             assert 'BATTERY PACK MASS' in texts[4] and f'{mass} kg' in texts[4]
             cards = [s for s in prs.slides[4].shapes if s.shape_type == 1 and s.has_text_frame and not s.text

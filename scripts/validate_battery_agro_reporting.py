@@ -43,7 +43,7 @@ def inspect(excel, ppt, expected_slides):
     assert len(prs.slides) == expected_slides
     page = prs.slides[2 if excel.profile.metadata.powertrain == 'diesel' else 7]
     texts = [s.text for s in page.shapes if s.has_text_frame]
-    assert 'AGRO CAPACITY' in texts and 'AGRO DISCHARGE RATE' in texts
+    assert 'MAXIMUM PAYLOAD' in texts and 'PAYLOAD LOADING/UNLOADING RATE' in texts
     assert 'AGRO DISCHARGE' not in texts
     # Native shapes, with separate label/value frames inside styled card backgrounds.
     cards = [s for s in page.shapes if s.shape_type == 1 and s.top > .9 * 914400
@@ -61,8 +61,8 @@ def inspect(excel, ppt, expected_slides):
     try:
         summary = formula.worksheets[0]
         labels = [summary.cell(3, c).value for c in range(excel.report_channel_count + 2, summary.max_column + 1)]
-        assert any('Agro Capacity' in str(v) for v in labels)
-        assert any('Agro Discharge Rate' in str(v) for v in labels)
+        assert any('Maximum Payload' in str(v) for v in labels)
+        assert 'Payload Loading/Unloading Rate [kg/m]' in labels and 'Payload Loading/Unloading Rate [kg/km]' in labels
         assert len(summary._charts) > 0
         start = len(excel.statistics_result.statistics) + len(excel.statistics_result.kpis) + 8
         rows = list(cached['Statistics'].iter_rows(min_row=start, values_only=True))

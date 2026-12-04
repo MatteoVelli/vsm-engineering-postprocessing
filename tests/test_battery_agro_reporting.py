@@ -164,8 +164,8 @@ def test_new_metrics_reach_native_reports_and_manifests(tmp_path, kind, density)
         selection=ProfileReportSelection(plots=(), math_channels=(), statistics=(), kpis=()))
     prs = Presentation(report.presentation_path)
     text = '\n'.join(s.text for s in prs.slides[7].shapes if s.has_text_frame)
-    assert 'AGRO CAPACITY' in text and 'AGRO CHARGE/DISCHARGE RATE' in text
-    assert '500.00 kg/km' in text and 'L/m' not in text
+    assert 'MAXIMUM PAYLOAD' in text and 'PAYLOAD LOADING/UNLOADING RATE' in text
+    assert '-500.00 kg/km' in text and 'L/m' not in text
     assert any(s.has_text_frame and '1,700 kg' in s.text for s in prs.slides[4].shapes)
     assert prs.core_properties.title == 'Full Size Sprayer ' + kind.title()
     payload = json.loads(report.manifest_path.read_text())
@@ -180,14 +180,126 @@ def test_new_metrics_reach_native_reports_and_manifests(tmp_path, kind, density)
         assert rows['agro_capacity_observed_kg'][2] == 500
         summary = {cell.value: book.worksheets[0].cell(4, cell.column).value
                    for cell in book.worksheets[0][3] if cell.value}
-        assert summary['Agro Charge/Discharge Rate [L/m]'] == (.5 if density else 'N/A')
-        assert summary['Agro Charge/Discharge Rate [kg/m]'] == .5
+        assert summary['Payload Working Volume Rate [L/m]'] == (-.5 if density else 'N/A')
+        assert summary['Payload Loading/Unloading Rate [kg/m]'] == -.5
+        assert summary['Payload Loading/Unloading Rate [kg/km]'] == -500
         if not density:
             assert 'density required (kg/L)' in rows['agro_discharge_rate_L_per_m'][6]
-            volume_col = next(c.column for c in book.worksheets[0][3] if c.value == 'Agro Charge/Discharge Rate [L/m]')
+            volume_col = next(c.column for c in book.worksheets[0][3] if c.value == 'Payload Working Volume Rate [L/m]')
             assert book.worksheets[0].cell(5, volume_col).value == 'Check density (kg/L)'
     finally:
         book.close()
+
+
+
+@pytest.mark.parametrize('mass,net_rate,flagged_steps', [
+    ([30, 20, 10], 20, 0),
+    ([10, 20, 30], -20, 0),
+    ([10, 20, 10, 20, 10], 0, 0),
+    ([*range(31), *range(31), 0], None, 2),
+    ([100, 99, 98, 97, 96, 95, 31, 30], None, 1),
+])
+def test_payload_rate_in_excel_and_slide_8(tmp_path, mass, net_rate, flagged_steps):
+    from openpyxl import load_workbook
+    from pptx import Presentation
+    from test_sergio_october_15 import csv_for, dataset_for, profile_path
+    from vsm_postprocessing.report_selection import ProfileReportSelection
+    from vsm_postprocessing.ui_config import generate_reporting_profile_engineering_report
+
+    data = dataset_for('electric', np.arange(len(mass)))
+    data.values[:, data.channel_index('track_distance')] = np.linspace(0, 1000, len(mass))
+    data.values[:, data.channel_index('agrochemical_discharge_force')] = -9.81 * np.array(mass)
+    report = generate_reporting_profile_engineering_report(
+        csv_for(data, tmp_path / 'Payload_Electric.csv'), profile_path('electric'), tmp_path / 'report',
+        selection=ProfileReportSelection(plots=(), math_channels=(), statistics=(), kpis=()))
+    agro = report.excel_result.statistics_result.reporting_agro
+    book = load_workbook(report.report_path, data_only=True)
+    try:
+        stats = book['Statistics']
+        rows = {r[0]: r for r in stats.values if r[0]}
+        public = [(r[0].value, r[2].value, r[3].value) for r in stats
+                  if str(r[0].value).startswith(('payload_', 'agro'))
+                  and not stats.row_dimensions[r[0].row].hidden]
+        changes = np.diff(mass)
+        values = [max(mass), (mass[-1]-mass[0])/1000, mass[-1]-mass[0],
+                  changes.clip(min=0).sum()/1000, changes.clip(max=0).sum()/1000, 'N/A']
+        if flagged_steps == 2:
+            values[1:3] = [(len(mass)-1)/1000, len(mass)-1]
+        elif net_rate == 0:
+            values[1:3] = ['N/A', 'N/A']
+        if flagged_steps == 1:
+            values[1:5] = ['N/A'] * 4
+        expected = zip(('payload_max_observed_kg', 'payload_working_mass_rate_kg_per_m',
+                        'payload_working_mass_rate_kg_per_km', 'payload_mass_increase_kg_per_m',
+                        'payload_mass_decrease_kg_per_m', 'payload_working_volume_rate_L_per_m'),
+                       values, ('kg', 'kg/m', 'kg/km', 'kg/m', 'kg/m', 'L/m'), strict=True)
+        for actual, (key, value, unit) in zip(public, expected, strict=True):
+            assert actual == (key, value if value == 'N/A' else pytest.approx(value), unit)
+    finally:
+        book.close()
+    slide = Presentation(report.presentation_path).slides[7]
+    texts = [shape.text for shape in slide.shapes if shape.has_text_frame]
+    assert 'Payload & Battery Behaviour' in texts
+    assert 'MAXIMUM PAYLOAD' in texts
+    assert any('First working segment:' in t for t in texts) == (net_rate not in (0, None) or flagged_steps == 2)
+    assert rows['agro_capacity_observed_kg'][2] == pytest.approx(max(mass))
+    assert rows['agro_discharge_rate_L_per_m'][2] == 'N/A'
+    net = rows['agro_discharge_rate_kg_per_km']
+    if flagged_steps:
+        assert net[2] == 'N/A'
+        assert 'remaining-load discontinuity' in net[6]
+        reason = agro.net_mass_rate.reason
+        assert reason in net[6]
+        if flagged_steps == 2:
+            assert 'PAYLOAD LOADING/UNLOADING RATE' in texts and '+62.00 kg/km' in texts
+            assert rows['payload_observed_net_decrease_kg_per_km'][2] == 0
+            assert rows['payload_observed_rise_kg_per_km'][2] == pytest.approx(60)
+            assert rows['payload_observed_fall_kg_per_km'][2] == pytest.approx(60)
+            assert not any('Observed rises' in t for t in texts)
+            assert 'Physical transfer is unverified' in slide.notes_slide.notes_text_frame.text
+        else:
+            assert 'payload_observed_net_decrease_kg_per_km' not in rows
+            assert any(reason in text for text in texts)
+        for metric_id in ('agro_mass_discharge_rate_kg_per_m', 'agro_discharge_rate_L_per_m'):
+            assert rows[metric_id][2] == 'N/A' and reason in rows[metric_id][6]
+        from test_ui_config import _FakeStreamlit
+        from vsm_postprocessing.ui_app import _render_profile_report_completion
+        ui = _FakeStreamlit()
+        _render_profile_report_completion(ui, report)
+        warnings = [message for level, message in ui.messages if level == 'warning']
+        assert [m for m in warnings if 'discontinuity' in m.lower()] == [reason]
+        evidence = agro.trace['net_mass_discharge']['mass_discontinuity']
+        assert evidence['flagged_steps'] == flagged_steps
+        assert evidence['threshold'] == pytest.approx(20)
+        assert evidence['largest_step'] == pytest.approx(max(abs(np.diff(mass))))
+    else:
+        assert net[2] == pytest.approx(net_rate)
+        expected_card = f'{-net_rate:+.2f} kg/km' if net_rate else 'N/A'
+        assert expected_card in texts
+        if net_rate:
+            assert 'density required' in rows['agro_discharge_rate_L_per_m'][6]
+        else:
+            assert '(mixed)' in net[1]
+            assert 'mixed' in rows['agro_mass_discharge_rate_kg_per_m'][6]
+
+
+@pytest.mark.parametrize('kind,slide_index', [('diesel', 2), ('hybrid', 7)])
+def test_repeated_refills_show_automatic_observed_rate_card(tmp_path, kind, slide_index):
+    from pptx import Presentation
+    from test_sergio_october_15 import csv_for, dataset_for, profile_path
+    from vsm_postprocessing.ui_config import generate_reporting_profile_engineering_report
+    from vsm_postprocessing.report_selection import ProfileReportSelection
+
+    mass = 30 - np.r_[np.arange(31), np.arange(31), 0, 1, 2]
+    data = dataset_for(kind, np.arange(len(mass)))
+    data.values[:, data.channel_index('track_distance')] = np.linspace(3000, 5000, len(mass))
+    data.values[:, data.channel_index('agrochemical_discharge_force')] = -9.81 * mass
+    result = generate_reporting_profile_engineering_report(
+        csv_for(data, tmp_path / 'Refill.csv'), profile_path(kind), tmp_path / 'report',
+        selection=ProfileReportSelection(plots=()))
+    texts = [s.text for s in Presentation(result.presentation_path).slides[slide_index].shapes if s.has_text_frame]
+    assert 'PAYLOAD LOADING/UNLOADING RATE' in texts and f'{-(len(mass)-1)/2:.2f} kg/km' in texts
+    assert not any('Observed rises' in t for t in texts)
 
 
 def test_reporting_widgets_roundtrip_and_density_has_no_default(monkeypatch):

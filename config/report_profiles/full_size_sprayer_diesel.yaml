@@ -417,7 +417,7 @@ channels:
       actual intervals; first interval follows existing sample_energy_kwh convention.
   - semantic_name: agrochemical_discharge
     source_name: Agrochemical Discharge
-    report_name: Remaining Agrochemical Mass (legacy g=9.80665)
+    report_name: Payload Mass (legacy g=9.80665)
     unit: kg
     required: false
     dependencies:

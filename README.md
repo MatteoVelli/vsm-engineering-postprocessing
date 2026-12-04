@@ -2,9 +2,10 @@
 
 Professional deterministic Python tool for VSM simulation/test post-processing and engineering reporting.
 
-## Current release 1.5.2 (2026-11-23)
+## Current release 1.5.4 (2026-12-04)
 
-The current delivery is `VSM_Engineering_PostProcessing_v1.5.2_2026-11-23_Sergio_Ready.zip`.
+The current delivery is `VSM_Engineering_PostProcessing_v1.5.4_2026-12-04_Sergio_Ready.zip`.
+This release corrects the working rate for brief, recovered changes in inferred payload mass and updates the live Excel calculation.
 Install into a fresh short local folder such as `C:\VSM_PostProcessing\`, outside
 OneDrive. Preserve personal data before replacing an old installation; see the
 [client guide](docs/CLIENT_QUICK_START.md). Diesel ordinary temporal charts use
@@ -67,11 +68,10 @@ Electric and Hybrid report configuration includes an optional **Battery pack mas
 field. Enter a finite positive mass to display it as the seventh card on Battery &
 Electrical Energy System. Blank input displays N/A; no mass is inferred from the
 machine filename. Manual input is recorded as user-provided in report metadata.
-The Net Agro Charge/Discharge Rate card uses initial minus final remaining tank
-mass [kg] divided by final cumulative distance [km]. Emptying is positive and
-filling is negative. Mixed runs are labelled because opposing transfers cancel.
-Excel also reports kg/m over the distance travelled. To convert that rate to
-L/m, enter the tank material density [kg/L] and its source in Advanced Configuration.
+The Payload Loading/Unloading Rate card shows the signed mass change over the first
+1,000 m of the first working segment. Shorter segments use their actual distance.
+Connecting roads and abrupt emptying or refill events are excluded. Excel shows the
+same rate in kg/m and kg/km. A mass-derived L/m rate requires a documented density.
 
 Revised reports add measured gearbox torque and high-voltage auxiliaries,
 soil-resistance power/energy plots, configurable Diesel coolant temperature and

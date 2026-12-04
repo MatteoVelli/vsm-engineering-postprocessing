@@ -93,8 +93,8 @@ def test_reference_executive_values_match_d1(diesel_report, workbook):
         "Average Fuel Flow [l/h]": 15.277633288513513, "Maximum Fuel Flow [l/h]": 41.4741,
     }
     assert {key: values[key] for key in expected} == pytest.approx(expected, rel=1e-12)
-    assert values.keys() == expected.keys() | {'Agro Capacity [kg]', 'Agro Charge/Discharge Rate [L/m]', 'Agro Charge/Discharge Rate [kg/m]', 'Net Agro Charge/Discharge Rate [kg/km]'}
-    assert values['Agro Capacity [kg]'] == values['Agro Charge/Discharge Rate [L/m]'] == 'N/A'
+    assert values.keys() == expected.keys() | {'Maximum Payload [kg]', 'Payload Working Volume Rate [L/m]', 'Payload Loading/Unloading Rate [kg/m]', 'Payload Loading/Unloading Rate [kg/km]', 'Payload Mass Increase per Route Metre [kg/m]', 'Payload Mass Decrease per Route Metre [kg/m]'}
+    assert values['Maximum Payload [kg]'] == values['Payload Working Volume Rate [L/m]'] == 'N/A'
     assert not any(word in label.lower() for label in values for word in ["battery", "edu", "economy"])
 
 
@@ -164,7 +164,7 @@ def test_native_structure_styles_and_no_overlaps(diesel_report, workbook):
     assert sheet.cell(3, diesel_report.report_channel_count + 2).font.color.rgb.endswith("FFFFFF")
     assert sheet.cell(4, diesel_report.report_channel_count + 2).number_format == "0.000"
     assert get_column_letter(diesel_report.report_channel_count + 2) == "BP"
-    assert len(_summary(sheet, diesel_report)) == 17
+    assert len(_summary(sheet, diesel_report)) == 19
     assert all(sheet.cell(row, col).value is None for row in (1, 2)
                for col in range(69, 82))
     assert sheet.column_dimensions[get_column_letter(diesel_report.report_channel_count + 2)].width == 13

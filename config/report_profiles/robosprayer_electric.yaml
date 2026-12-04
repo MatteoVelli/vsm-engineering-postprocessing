@@ -2203,7 +2203,7 @@ channels:
     expression: edu_mech_power_fl + edu_mech_power_fr + edu_mech_power_rr + edu_mech_power_rl
   - semantic_name: agrochemical_discharge
     source_name: Agrochemical Discharge
-    report_name: Remaining Agrochemical Mass
+    report_name: Payload Mass
     unit: Kg
     required: false
     for_plot: true
@@ -2626,7 +2626,7 @@ statistics:
   - statistic_id: agrochemical_discharge_max
     target: agrochemical_discharge
     operation: max
-    display_name: Agro Capacity (observed maximum inferred load)
+    display_name: Maximum Payload (observed inferred load)
     unit: Kg
     placement_group: summary
     required: false
@@ -2919,17 +2919,17 @@ plots:
   - plot_id: agrochemical_discharge_vs_distance
     order: 9
     reference_chart_number: 9
-    title: Remaining Agrochemical Mass Vs Distance
+    title: Payload Mass vs Distance
     x: distance_km
     x_label: Distance [km]
-    primary_y_label: Remaining Agrochemical Mass [kg]
+    primary_y_label: Payload Mass [kg]
     output_filename: 09_agrochemical_discharge_vs_distance.png
     status: PASS
     evidence: Electric chart 9 points to the profile MATH Remaining Agrochemical Mass output; Sergio mapping evidence confirms the raw source as HitchRear_Force_Z_VehicleCoordinates.
     series:
       - semantic_name: agrochemical_discharge
         axis: primary
-        label: Remaining Agrochemical Mass
+        label: Payload Mass
   - plot_id: battery_energy_time_based
     order: 10
     reference_chart_number: 10
@@ -2969,10 +2969,10 @@ plots:
   - plot_id: agrochemical_discharge_and_charge_vs_time
     order: 12
     reference_chart_number: 12
-    title: Remaining Agrochemical Mass and Battery SOC Vs Time
+    title: Payload Mass & Battery SOC vs Time
     x: time_minutes
     x_label: Time [min]
-    primary_y_label: Remaining Agrochemical Mass [kg]
+    primary_y_label: Payload Mass [kg]
     secondary_y_label: Battery SOC [%]
     output_filename: 12_agrochemical_discharge_and_charge_vs_time.png
     status: RECONSTRUCTED
@@ -2980,7 +2980,7 @@ plots:
     series:
       - semantic_name: agrochemical_discharge
         axis: primary
-        label: Remaining Agrochemical Mass
+        label: Payload Mass
       - semantic_name: electricsystem_battery_soc
         axis: secondary
         label: Battery SOC

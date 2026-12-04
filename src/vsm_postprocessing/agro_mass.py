@@ -10,11 +10,30 @@ def mass_direction(values):
     return 'discharging' if np.any(steps < 0) else 'steady'
 
 
-def has_discontinuity(values):
-    """Screen isolated jumps against the median of at least five nonzero steps."""
+def discontinuity_evidence(values):
+    """Describe flagged sample steps without assigning them a physical cause."""
     steps = np.abs(np.diff(values))
     active = steps[steps > 0]
-    return len(active) >= 5 and bool(np.max(active) > 20 * np.median(active))
+    if len(active) < 5:
+        return None
+    threshold = 20 * float(np.median(active))
+    flagged = steps > threshold
+    if not flagged.any():
+        return None
+    return {'flagged_steps': int(flagged.sum()), 'total_steps': len(steps), 'threshold': threshold,
+            'largest_step': float(active.max()), 'largest_step_start_index': int(np.argmax(steps))}
+
+
+def mass_jump_warning(jump):
+    return Diagnostic(
+        f"Physical payload transfer is unverified (remaining-load discontinuity). "
+        f"{jump['flagged_steps']} of {jump['total_steps']} steps exceed {jump['threshold']:.2f} kg. "
+        "The signal alone does not identify what caused each jump.",
+        code='payload_mass_discontinuity')
+
+
+def has_discontinuity(values):
+    return discontinuity_evidence(values) is not None
 
 
 def resolve_mass_values(inputs, *, force=None, force_unit=None, mass=None, mass_unit=None,
@@ -39,7 +58,7 @@ def resolve_mass_values(inputs, *, force=None, force_unit=None, mass=None, mass_
              'gravity_m_per_s2': 9.81 if inferred else None,
              'quality_status': 'unavailable', 'warnings': [],
              'assumption': (('User-confirmed simulation tank-load interpretation; equivalent mass is inferred, not a direct tank-mass measurement or independently validated sprayed quantity'
-                             if confirmed else 'Configured force is treated as remaining agrochemical load; channel name/trend is not physical proof; inferred tank transfer')
+                             if confirmed else 'Configured force is treated as remaining payload; channel name/trend is not physical proof; confirm the load schedule before interpreting transfer events')
                             if inferred else 'Configured simulation mass; not asserted to be a measured mass or nominal tank capacity')}
 
     def invalid(reason):
@@ -77,7 +96,9 @@ def resolve_mass_values(inputs, *, force=None, force_unit=None, mass=None, mass_
     trace['direction'] = mass_direction(values) if not np.any(values < 0) else 'unavailable'
     if trace['direction'] == 'steady':
         trace['warnings'].append('Constant mass/force trace; may be static load or inactive tank transfer')
-    if has_discontinuity(values):
+    jump = discontinuity_evidence(values)
+    if jump is not None:
+        trace['mass_discontinuity'] = jump
         trace['quality_status'] = 'questionable'
-        trace['warnings'].append('Remaining-load discontinuity: endpoint change alone cannot establish transfer by cycle')
+        trace['warnings'].append(mass_jump_warning(jump))
     return values, trace

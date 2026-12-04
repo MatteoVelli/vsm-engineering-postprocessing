@@ -78,9 +78,9 @@ def test_major_displayed_values_match_independent_d1_golden_results(report, metr
 
 
 def test_all_displayed_kpis_retain_canonical_values_and_units(report):
-    from vsm_postprocessing.agro_reporting import reporting_metric_rows
+    from vsm_postprocessing.agro_reporting import presentation_reporting_rows
     canonical = {m.metric_id: m for m in report.excel_result.statistics_result.canonical_metrics}
-    reporting = {row['metric_id']: row for row in reporting_metric_rows(report.excel_result.statistics_result, report.report_metadata)}
+    reporting = {row['metric_id']: row for row in presentation_reporting_rows(report.excel_result.statistics_result, report.report_metadata)}
     ppt_result = report.powerpoint_result.powerpoint_result
     for stat in ppt_result.statistics_result.statistics:
         if stat.statistic_id in reporting:

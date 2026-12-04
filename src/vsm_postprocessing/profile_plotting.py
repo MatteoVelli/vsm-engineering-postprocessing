@@ -108,6 +108,7 @@ def render_profile_plots(
     defaults: PlotDefaults | None = None,
     *,
     reporting_agro=None,
+    payload_mass_label=None,
 ) -> ProfilePlottingResult:
     if resolution is None:
         resolution = resolve_profile(dataset, profile)
@@ -119,7 +120,7 @@ def render_profile_plots(
     if reporting_agro is not None:
         # A reporting view, not a mutation of the validated legacy MATH arrays.
         name = 'reporting_agro_mass'
-        mass_label = 'Remaining Mass (' + reporting_agro.capacity.status + ')'
+        mass_label = payload_mass_label or ('Payload Mass (' + reporting_agro.capacity.status + ')')
         if reporting_agro.mass_values is not None:
             prototype = next(iter(channels_by_name.values()))
             channels_by_name[name] = replace(prototype, channel_id=name, unit='kg', kind='reporting',

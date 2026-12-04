@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.5.4 - 2026-12-04 - Payload working direction
+
+- Restore the signed Payload Loading/Unloading Rate when inferred hitch-force mass briefly reverses and the recorded samples confirm recovery. The first working kilometre and full-route net calculations retain the original samples.
+- Measure each reversal from its starting mass. Apply the provisional 2 kg and 2 s limits with separate numerical roundoff margins. Group closely spaced reversals to detect cumulative or sustained changes.
+- Recalculate the working direction, rate and rejection reason in eligible Excel reports after source edits. Regression comparisons preserved statistics and derived channels across Electric, Hybrid and Diesel.
+
+## 1.5.3 - 2026-12-01 - Payload working rate
+
+- Calculate signed loading and unloading rates over the first 1,000 working metres, or the actual distance of a shorter segment. Exclude connecting roads and abrupt emptying or refill events.
+- Show consistent rates in Excel and PowerPoint, with positive values for loading and negative values for unloading. Include full-route directional averages in Excel and the selected distance in report diagnostics.
+- Use Payload Mass in Excel and Payload & Battery Behaviour on slide 8. Retain the original metrics under their existing technical IDs.
+
 ## 1.5.2 - 2026-11-23 - Autonomy KPI cards
 
 - Display AUTONOMY in a native card on slides 3 and 8 of Electric and Hybrid PowerPoint reports. Keep the cycle scope, 85% SOC basis and any engineering warning above the cards.

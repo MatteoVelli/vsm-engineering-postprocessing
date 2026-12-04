@@ -109,6 +109,7 @@ def test_profile_excel_report_exports_semantic_raw_and_math_channels_with_dynami
     assert by_semantic["battery_heatflow_squared"] == 32
     assert by_semantic["total_edu_mech_power"] == 65
     assert by_semantic["agrochemical_discharge"] == 74
+    assert sheet.cell(3, by_semantic["agrochemical_discharge"]).value == "Payload Mass"
     data_end_row = DATA_START_ROW + electric_report.sample_count - 1
     assert sheet.cell(DATA_START_ROW, by_semantic["track_time"]).value == pytest.approx(0.0)
     assert sheet.cell(data_end_row, by_semantic["time_minutes"]).value == pytest.approx(64.2)

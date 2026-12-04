@@ -7,14 +7,47 @@ import numpy as np
 
 from .reporting_inputs import ReportingInputs
 from .battery import AUTONOMY_ID, AUTONOMY_LABEL
-from .agro_mass import has_discontinuity, mass_direction, resolve_mass_values
+from .agro_mass import discontinuity_evidence, has_discontinuity, mass_direction, mass_jump_warning, resolve_mass_values
 from .diagnostics import Diagnostic
 
 
-RATE_LABEL = 'Agro Charge/Discharge Rate'
+RATE_LABEL = 'Payload Loading/Unloading Rate'
 NET_RATE_LABEL = 'Net ' + RATE_LABEL
+NET_PER_KM = 'payload_net_mass_rate_kg_per_km'
+WORK_PER_M = 'payload_working_mass_rate_kg_per_m'
+WORK_PER_KM = 'payload_working_mass_rate_kg_per_km'
+WORK_VOLUME = 'payload_working_volume_rate_L_per_m'
+WORK_LABEL = 'Payload Loading/Unloading Rate'
+WORK_DISTANCE_M = 1000
+# Provisional bounds for a recovered hitch-force excursion, in equivalent kg
+# and elapsed simulation seconds. See docs/PAYLOAD_WORKING_DIRECTION.md.
+WORK_EXCURSION_KG = 2.0
+WORK_RECOVERY_S = 2.0
+# Comparison margins for binary force conversion and spreadsheet serialization.
+# Neither is a deadband on consecutive increments.
+WORK_ROUNDOFF_KG = 1e-9
+WORK_ROUNDOFF_S = 1e-9
+MIXED_WORK_REASON = 'Mixed payload changes do not identify a single working direction.'
+EXCURSION_FAILURES = (
+    'No preceding moving work interval.',
+    'Opposite displacement exceeded the mass limit.',
+    'Recovery was not observed within the time limit.',
+    'Travel stopped during the reversal.',
+    'A mass plateau interrupted the reversal.',
+)
+OPEN_EXCURSION = 'The run ended before the prior trend resumed.'
+AMBIGUOUS_PROGRESS = 'Closely spaced opposing changes equalled or exceeded net working progress.'
+MIXED_NET_WARNING = 'Mixed tank filling and emptying (possible refill). The net kg/km rate includes cancellation.'
+WORK_DEFINITION = ('Signed mass change divided by travelled metres in the first continuous loading or '
+                   'unloading segment, up to 1,000 m. Interpolate mass at the distance limit. '
+                   'Positive means loading and negative means unloading.')
+PAYLOAD_CHANGE_LABEL = 'Net Payload Change'
+PAYLOAD_CHANGE_DEFINITION = 'Final minus initial payload mass per distance travelled. Positive means gain and negative means loss.'
+OBSERVED_NET_ID = 'payload_observed_net_decrease_kg_per_km'
+OBSERVED_RISE_ID = 'payload_observed_rise_kg_per_km'
+OBSERVED_FALL_ID = 'payload_observed_fall_kg_per_km'
 THROUGHPUT_LABEL = 'Agro Volumetric Throughput'
-SIGN_CONVENTION = 'Positive = discharging, negative = charging, zero = no net change.'
+SIGN_CONVENTION = 'Positive = unloading, negative = loading, zero = no net change.'
 
 
 @dataclass(frozen=True)
@@ -39,6 +72,30 @@ class AgroReport:
     trace: dict[str, Any]
     net_mass_rate: ReportingMetric | None = None
     mass_values: np.ndarray | None = field(default=None, repr=False, compare=False)
+    observed_rates: tuple[ReportingMetric, ...] = ()
+
+    @property
+    def net_payload_change_per_m(self):
+        travelled = self.trace.get('distance_travelled_m')
+        if not travelled or travelled <= 0 or not (self.observed_rates or
+                (self.net_mass_rate and self.net_mass_rate.value is not None)):
+            return None
+        return float((self.mass_values[-1] - self.mass_values[0]) / travelled)
+
+    @property
+    def net_rate_warning(self):
+        if self.observed_rates:
+            return ''
+        net = self.net_mass_rate
+        if net is None or net.value is not None:
+            return ''
+        if isinstance(net.reason, Diagnostic):
+            return str(net.reason)
+        return 'Net payload rate unavailable: ' + net.reason.replace('negative inferred contents', 'negative calculated mass')
+
+    @property
+    def working_window(self):
+        return self.trace['working_payload_window']
 
     @property
     def mass_rate(self):
@@ -53,7 +110,8 @@ class AgroReport:
                                status=self.capacity.status if self.trace.get('mass_rate_kg_per_m') is not None else 'unavailable')
 
     def to_dict(self):
-        return {'capacity': asdict(self.capacity), 'rate': asdict(self.rate), 'trace': self.trace,
+        return {**({'observed_rates': [asdict(m) for m in self.observed_rates]} if self.observed_rates else {}),
+                'capacity': asdict(self.capacity), 'rate': asdict(self.rate), 'trace': self.trace,
                 'net_mass_rate': asdict(self.net_mass_rate) if self.net_mass_rate else None, 'mass_rate': asdict(self.mass_rate)}
 
 
@@ -69,7 +127,7 @@ def calculate_net_mass_discharge_rate(mass_kg, mass_unit, distance, distance_uni
     trace = {'definition': definition, 'warnings': []}
 
     def unavailable(reason):
-        trace['warnings'].append(RATE_LABEL + ' unavailable: ' + reason)
+        trace['warnings'].append(reason if isinstance(reason, Diagnostic) else RATE_LABEL + ' unavailable: ' + reason)
         return ReportingMetric(**{**asdict(metric), 'reason': reason}), trace
 
     if mass_kg is None:
@@ -92,13 +150,17 @@ def calculate_net_mass_discharge_rate(mass_kg, mass_unit, distance, distance_uni
         return unavailable('positive finite travelled distance required')
     if has_discontinuity(d):
         return unavailable('distance discontinuity: verify operating window')
-    if has_discontinuity(mass):
-        return unavailable('remaining-load discontinuity: verify operating window')
+    jump = discontinuity_evidence(mass)
+    if jump is not None:
+        i = jump['largest_step_start_index']
+        trace['mass_discontinuity'] = {**jump, 'mass_unit': 'kg', 'distance_unit': distance_unit,
+                                       'distance_at_largest_step': d[i:i+2].tolist()}
+        return unavailable(mass_jump_warning(jump))
     if not np.isclose(d[0], 0, rtol=0, atol=1e-9):
         trace['warnings'].append('Cumulative distance does not start at zero; rate uses final cumulative distance as specified, not end-minus-start distance')
     direction = mass_direction(mass)
     if direction == 'mixed':
-        trace['warnings'].append('Mixed tank filling and emptying (possible refill). The net kg/km rate includes cancellation.')
+        trace['warnings'].append(MIXED_NET_WARNING)
         metric = replace(metric, label=metric.label + ' (mixed)')
     elif direction == 'charging':
         metric = replace(metric, label=metric.label + ' (filling)')
@@ -121,8 +183,8 @@ def calculate_agro_kpis(distance, distance_unit, *, inputs: ReportingInputs,
              'density_kg_per_L': inputs.density_kg_per_L, 'density_provenance': inputs.density_provenance,
              'method': None, 'status': 'unavailable', 'warnings': [], 'gravity_m_per_s2': 9.81,
              'nominal_tank_capacity': 'not specified; not inferred from the observed maximum'}
-    capacity = ReportingMetric('agro_capacity_observed_kg', 'Agro Capacity', None, 'kg',
-                               'remaining-load source unavailable', definition='Observed maximum inferred remaining agrochemical mass; not nominal tank capacity')
+    capacity = ReportingMetric('agro_capacity_observed_kg', 'Maximum Payload', None, 'kg',
+                               'remaining-load source unavailable', definition='Observed maximum remaining payload mass; not nominal tank capacity')
     rate = ReportingMetric('agro_discharge_rate_L_per_m', RATE_LABEL, None, 'L/m',
                            definition='Volume transferred [L] / travelled distance [m].')
     if inputs.agro_volume_source or inputs.agro_flow_source:
@@ -152,7 +214,7 @@ def calculate_agro_kpis(distance, distance_unit, *, inputs: ReportingInputs,
         trace.update(initial_remaining_mass_kg=float(mass[0]), final_remaining_mass_kg=float(mass[-1]))
         kind = 'inferred' if mass_trace['policy'] == 'force_inference' else 'simulated'
         capacity = ReportingMetric(**{**asdict(capacity), 'value': float(np.max(mass)), 'reason': '',
-            'label': 'Agro Capacity (' + kind + ')', 'status': kind, 'source': source,
+            'label': 'Maximum Payload (' + kind + ')', 'status': kind, 'source': source,
             'interpretation_status': mass_trace['interpretation_status'],
             'quality_status': mass_trace['quality_status'], 'provenance': mass_trace['provenance'] or '',
             'definition': 'Observed maximum ' + kind + ' remaining mass; not nominal tank capacity; ' + mass_trace['assumption']})
@@ -183,10 +245,10 @@ def calculate_agro_kpis(distance, distance_unit, *, inputs: ReportingInputs,
     if not mass_problem:
         if mass is None or len(mass) != len(d):
             mass_problem = 'remaining-mass channel missing or insufficient data'
+        elif 'mass_discontinuity' in mass_trace:
+            mass_problem = mass_jump_warning(mass_trace['mass_discontinuity'])
         elif mass_trace['direction'] == 'mixed':
             mass_problem = 'mixed filling and emptying (possible refill); per-direction rates require separate operating windows'
-        elif has_discontinuity(mass):
-            mass_problem = 'remaining-load discontinuity: verify operating window'
     if mass_problem:
         trace['mass_rate_reason'] = mass_problem
     else:
@@ -239,6 +301,231 @@ def calculate_agro_kpis(distance, distance_unit, *, inputs: ReportingInputs,
                               'interpretation_status': capacity.interpretation_status if trace['method'] in {'force_inference', 'direct_mass'} else 'configured_volume_source',
                               'quality_status': 'valid', 'provenance': trace.get('source_provenance') or capacity.provenance})
     return AgroReport(capacity, rate, trace, mass_values=mass)
+
+
+def _working_clock_and_reset(time, unit, dataset):
+    if (unit != 's' or time is None or time.shape != (dataset.quality.sample_count,)
+            or not np.isfinite(time).all() or np.any(np.diff(time) <= 0) or has_discontinuity(time)):
+        return 'A continuous, strictly increasing simulation clock is required.', None
+    resets = [c for c in dataset.channels if c.source_name == 'Simulation_Reset']
+    if len(resets) > 1 or any(np.any(dataset.values[:, dataset.channel_index(c.channel_id)] != 0) for c in resets):
+        return 'The simulation reset signal is active, invalid or ambiguous.', None
+    return '', resets[0].channel_id if resets else None
+
+
+def _observed_cycle_rates(report, net_trace, clock_problem, reset_channel):
+    """Describe the sampled signal across repeated jumps, without assigning an event cause."""
+    jump = net_trace.get('mass_discontinuity')
+    if not jump or report.trace['mass_source']['direction'] != 'mixed':
+        return ()
+    mass = report.mass_values
+    steps = np.diff(mass)
+    threshold = jump['threshold']
+    # Two abrupt drops separated by a gradual rise (or the reverse). A drop
+    # spanning several samples is one excursion until the trace recovers.
+    for sign in (-1, 1):
+        directed = sign * steps
+        recovery = np.cumsum((directed < 0) & (directed >= -threshold))
+        episodes = recovery[directed > threshold]
+        if len(episodes) and episodes[-1] > episodes[0]:
+            break
+    else:
+        return ()
+    if clock_problem:
+        return ()
+    km = report.trace['distance_travelled_m'] / 1000
+    if not math.isfinite(km) or km <= 0:
+        return ()
+    rise = float(steps[steps > 0].sum())
+    fall = float(-steps[steps < 0].sum())
+    net = float(mass[0] - mass[-1])
+    if not all(math.isfinite(v / km) for v in (net, rise, fall)):
+        return ()
+    summary = (f"Observed rises {rise:,.2f} kg ({rise / km:,.2f} kg/km), "
+               f"falls {fall:,.2f} kg ({fall / km:,.2f} kg/km) over {km:,.3f} km. "
+               "Physical transfer is unverified.")
+    report.trace['observed_payload'] = {
+        'distance_km': km, 'net_decrease_kg': net, 'total_rise_kg': rise, 'total_fall_kg': fall,
+        'reset_channel': reset_channel, 'summary': summary}
+    report.trace['warnings'].append(Diagnostic(
+        f'Net payload change {-net / km:+,.2f} kg/km (+ gain / - loss). ' + summary,
+        code='observed_payload_change', severity='info', user_visible=False))
+    items = (
+        (OBSERVED_NET_ID, 'Observed Net Payload Change', net, 'Initial minus final mass. Positive = decrease, negative = increase.'),
+        (OBSERVED_RISE_ID, 'Observed Payload Mass Rise', rise, 'Sum of positive sample-to-sample mass changes.'),
+        (OBSERVED_FALL_ID, 'Observed Payload Mass Fall', fall, 'Sum of magnitudes of negative sample-to-sample mass changes.'))
+    return tuple(replace(report.capacity, metric_id=key, label=label, unit='kg/km', value=value / km,
+                         definition=definition + ' Per kilometre travelled in the entire window. '
+                         'Sampled mass variation includes any signal noise or modelled resets.')
+                 for key, label, value, definition in items)
+
+
+@dataclass
+class WorkingExcursions:
+    states: np.ndarray  # 0 on trend, positive 1-based anchor, negative failure code
+    last_recovery: np.ndarray  # 1-based sample, zero before the first recovery
+    opposing_kg: np.ndarray  # running sum in the current group of excursions
+    evidence: dict
+    reason: str = ''
+
+
+def analyze_working_excursions(mass, distance, time, direction):
+    """Audit the validated samples in order. Never shift an open event's anchor."""
+    steps = direction * np.diff(mass)
+    states = np.zeros(len(mass), dtype=int)
+    last_recovery = np.zeros_like(states)
+    opposing = np.zeros(len(mass))
+    result = WorkingExcursions(states, last_recovery, opposing, {
+        'limit_kg': WORK_EXCURSION_KG, 'limit_s': WORK_RECOVERY_S, 'recovered': 0,
+        'max_depth_kg': 0., 'max_observed_duration_s': 0.,
+    })
+    anchors = np.flatnonzero(steps < 0)
+    if not anchors.size:
+        return result
+    evidence = result.evidence
+    recovery = 0
+    group_kg = 0.
+    for anchor in anchors:
+        if anchor < recovery:
+            continue
+        # A full recovery horizon followed by further working progress separates
+        # independent events. Closely spaced partial shifts keep the same budget.
+        independent = (recovery > 0 and time[anchor]-time[recovery] >= WORK_RECOVERY_S-WORK_ROUNDOFF_S
+                       and direction*(mass[anchor]-mass[recovery]) > WORK_ROUNDOFF_KG)
+        opposing[recovery:anchor+1] = group_kg
+        last_recovery[recovery:anchor+1] = recovery+1 if recovery else 0
+        if independent:
+            group_kg = 0.
+        peak = anchor
+        for i in range(anchor+1, len(mass)):
+            depth = direction*(mass[anchor]-mass[i])
+            if direction*(mass[peak]-mass[i]) > 0:
+                peak = i
+            elapsed = time[i]-time[anchor]
+            group_kg += max(0., -steps[i-1])
+            opposing[i] = group_kg
+            last_recovery[i] = recovery+1 if recovery else 0
+            if anchor == 0 or steps[anchor-1] <= 0 or distance[anchor] <= distance[anchor-1]:
+                states[i] = -1
+            elif depth > WORK_EXCURSION_KG + WORK_ROUNDOFF_KG:
+                states[i] = -2
+            elif elapsed > WORK_RECOVERY_S + WORK_ROUNDOFF_S:
+                states[i] = -3
+            elif distance[i] <= distance[i-1]:
+                states[i] = -4
+            elif steps[i-1] == 0:
+                states[i] = -5
+            elif depth < -WORK_ROUNDOFF_KG:
+                recovery = i
+                last_recovery[i] = i+1
+                evidence['recovered'] += 1
+            else:
+                states[i] = anchor+1
+                continue
+            break
+        # Keep bounded metadata even on very long runs. The support sheet retains
+        # sample-level states, while the trace identifies the deepest and failed event.
+        peak_depth = float(direction*(mass[anchor]-mass[peak]))
+        event = dict(start_sample=int(anchor), start_time_s=float(time[anchor]), start_mass_kg=float(mass[anchor]),
+                     peak_time_s=float(time[peak]), depth_kg=peak_depth, end_time_s=float(time[i]),
+                     elapsed_s=float(elapsed), end_minus_start_kg=float(mass[i]-mass[anchor]),
+                     recovery_confirmed=bool(i == recovery))
+        if peak_depth >= evidence['max_depth_kg']:
+            evidence.update(max_depth_kg=peak_depth, deepest_event=event)
+        evidence['max_observed_duration_s'] = max(evidence['max_observed_duration_s'], float(elapsed))
+        if i != recovery:
+            code = states[i]
+            result.reason = EXCURSION_FAILURES[-code-1] if code < 0 else OPEN_EXCURSION
+            evidence['unresolved_event'] = event
+            states[i:] = code
+            last_recovery[i:] = last_recovery[i]
+            opposing[i:] = group_kg
+            break
+    else:
+        last_recovery[recovery:] = recovery+1
+        opposing[recovery:] = group_kg
+    evidence['largest_group_opposition_kg'] = float(opposing.max())
+    if not result.reason and direction*(mass[-1]-mass[0]) <= opposing.max() + WORK_ROUNDOFF_KG:
+        result.reason = AMBIGUOUS_PROGRESS
+    return result
+
+
+def working_excursion_states(mass, distance, time, direction):
+    """Compatibility view: negative one denotes any rejected interval."""
+    return np.maximum(analyze_working_excursions(mass, distance, time, direction).states, -1)
+
+
+def working_step_flags(mass, distance, direction, excursions=None):
+    # One flag per sample describes the outgoing interval. Unchanged stationary
+    # samples are neutral; travelled plateaus and reversals end the segment.
+    dm, dd = np.diff(mass), np.diff(distance)
+    active = (direction * dm > 0) & (dd > 0)
+    if excursions is not None:
+        active |= excursions[1:] > 0
+    return np.r_[np.where(active, 1, np.where((dm == 0) & (dd == 0), 0, -1)), -1]
+
+
+def _working_payload_window(report, distance, unit, clock_problem, reset_channel, time):
+    if report.net_payload_change_per_m is None:
+        return {'reason': report.net_rate_warning or report.mass_rate.reason}
+    mass = report.mass_values
+    if clock_problem:
+        return {'reason': clock_problem}
+
+    distance = distance * (1000 if unit == 'km' else 1)
+    steps = np.diff(mass)
+    excursions = None
+    details = {}
+    if report.observed_rates:
+        threshold = report.trace['net_mass_discharge']['mass_discontinuity']['threshold']
+        jumps = steps[np.abs(steps) > threshold]
+        if np.all(jumps < 0):
+            direction = 1
+        elif np.all(jumps > 0):
+            direction = -1
+        else:
+            return {'reason': 'Abrupt changes in both directions obscure the working direction.'}
+    elif np.all(steps >= 0):
+        direction = 1
+    elif np.all(steps <= 0):
+        direction = -1
+    else:
+        direction = int(np.sign(steps[np.flatnonzero(steps)[0]]))
+        if report.trace['mass_source']['policy'] != 'force_inference':
+            return {'reason': MIXED_WORK_REASON}
+        events = analyze_working_excursions(mass, distance, time, direction)
+        details = {'excursion_evidence': events.evidence, 'candidate_direction': direction,
+                   'reset_channel': reset_channel}
+        if events.reason:
+            return {**details, 'reason': MIXED_WORK_REASON + ' ' + events.reason}
+        excursions = events.states
+
+    flags = working_step_flags(mass, distance, direction, excursions)
+    active = np.flatnonzero(flags == 1)
+    if not active.size:
+        if not report.observed_rates and report.trace['mass_source']['policy'] == 'force_inference':
+            details.update(candidate_direction=direction if np.any(steps) else 0, reset_channel=reset_channel)
+        return {**details, 'reason': 'No moving loading or unloading segment was observed.'}
+    start = int(active[0])
+    stop = start + int(np.flatnonzero(flags[start:] == -1)[0])
+    start_m = float(distance[start])
+    end_m = min(start_m + WORK_DISTANCE_M, float(distance[stop]))
+    span = end_m - start_m
+    if span <= 0:
+        return {'reason': 'Positive working distance is required.'}
+    samples = distance[start:stop+1]
+    lower = start + int(np.searchsorted(samples, end_m, side='right')) - 1
+    end_mass = float(np.interp(end_m, samples, mass[start:stop+1]))
+    delta = end_mass - float(mass[start])
+    if excursions is not None and direction * delta <= 0:
+        return {**details, 'reason': 'Working endpoint mass does not support the observed direction.'}
+    if excursions is not None:
+        details['recovered_excursions'] = details['excursion_evidence']['recovered']
+    return {**details, 'rate_kg_per_m': delta / span, 'direction': direction, 'start_sample': start,
+            'segment_end_sample': stop, 'endpoint_lower_sample': lower, 'start_m': start_m,
+            'end_m': end_m, 'distance_m': span, 'start_mass_kg': float(mass[start]),
+            'end_mass_kg': end_mass, 'mass_change_kg': delta,
+            'reset_channel': reset_channel, 'reason': ''}
 
 
 def calculate_reporting_kpis(statistics_result, metadata):
@@ -298,9 +585,34 @@ def calculate_reporting_kpis(statistics_result, metadata):
         + f'; source: {resolved_source_name} [{selected_unit}]; formula: {mass_trace["formula"]}',
         code='force_interpretation_unconfirmed' if unconfirmed else 'simulation_mass_interpretation',
         severity='info', user_visible=False))
-    report = AgroReport(report.capacity, report.rate, report.trace, metric, report.mass_values)
+    clock_problem, reset_channel = _working_clock_and_reset(t, tu, dataset)
+    observed = _observed_cycle_rates(report, net_trace, clock_problem, reset_channel)
+    report = AgroReport(report.capacity, report.rate, report.trace, metric, report.mass_values, observed)
     report.trace['net_mass_discharge'] = net_trace
-    report.trace['warnings'].extend(net_trace['warnings'])
+    window = _working_payload_window(report, d, du, clock_problem, reset_channel, t)
+    report.trace['working_payload_window'] = window
+    if window.get('recovered_excursions'):
+        # Preserve strict legacy values but qualify their sign-based diagnostics.
+        old_reason = report.mass_rate.reason
+        strict_reason = Diagnostic('Full-route transfer rates require monotonic mass. The inferred mass has '
+                                   'a recovered reversal.', code='payload_raw_mass_reversal',
+                                   severity='info', user_visible=False)
+        report.trace['mass_rate_reason'] = strict_reason
+        if report.rate.reason == old_reason:
+            report = replace(report, rate=replace(report.rate, reason=strict_reason))
+        report.trace['warnings'] = [strict_reason if w == old_reason else w for w in report.trace['warnings']]
+        net_trace['warnings'] = [Diagnostic('The full-route net rate includes opposing sample increments.',
+                                            code='payload_net_cancellation', severity='info', user_visible=False)
+                                 if w == MIXED_NET_WARNING else w for w in net_trace['warnings']]
+    if 'rate_kg_per_m' in window:
+        report.trace['warnings'].append(Diagnostic(
+            f"{WORK_LABEL}: {1000 * window['rate_kg_per_m']:+,.2f} kg/km "
+            f"over the first {window['distance_m']:,.2f} working metres.",
+            code='payload_working_rate', severity='info'))
+    elif report.net_payload_change_per_m is not None:
+        report.trace['warnings'].append(Diagnostic(
+            f"{WORK_LABEL} unavailable: {window['reason']}", code='payload_working_rate_unavailable'))
+    report.trace['warnings'].extend(w for w in net_trace['warnings'] if w not in report.trace['warnings'])
     matches = ([source_item.channel] if source_item else [c for c in dataset.channels if c.source_name == source])
     report.trace['mass_source'].update(
         raw_header=matches[0].source_name if len(matches) == 1 else source,
@@ -346,23 +658,23 @@ def reporting_metric_rows(result, metadata):
                      'source': inputs.battery_mass_provenance or 'Not specified', 'definition': 'Reporting metadata only; no vehicle/energy recalculation'})
     if result.reporting_agro is not None:
         metrics = (result.reporting_agro.capacity, result.reporting_agro.rate, result.reporting_agro.mass_rate,
-                   result.reporting_agro.net_mass_rate)
+                   result.reporting_agro.net_mass_rate, *result.reporting_agro.observed_rates)
         for metric in metrics:
             if metric is None:
                 continue
             display = 'N/A'
             if metric.value is not None:
                 display = (f'{metric.value:,.2f} {metric.unit}' if metric is result.reporting_agro.capacity
-                           else f'{metric.value:.2f} {metric.unit}' if metric is result.reporting_agro.net_mass_rate
+                           else f'{metric.value:.2f} {metric.unit}' if metric.unit == 'kg/km'
                            else f'{metric.value:.6g} {metric.unit}')
-            ppt_label = metric.label.upper()
+            ppt_label = metric.label.upper().removesuffix(' (INFERRED)')
             if metric is result.reporting_agro.net_mass_rate and metric.value is not None:
                 # Leave room for the direction qualifier on the existing KPI card.
                 if result.reporting_agro.trace['net_mass_discharge']['direction'] in {'charging', 'mixed'}:
-                    ppt_label = ppt_label.replace('NET AGRO ', 'NET ', 1)
+                    ppt_label = ppt_label.replace('LOADING/UNLOADING RATE', 'RATE', 1)
             rows.append({**asdict(metric), 'ppt_label': ppt_label,
                          'display': display,
-                         'number_format': ('#,##0.00' if metric is result.reporting_agro.capacity or metric is result.reporting_agro.net_mass_rate else _rate_number_format(metric.value)),
+                         'number_format': ('#,##0.00' if metric is result.reporting_agro.capacity or metric.unit == 'kg/km' else _rate_number_format(metric.value)),
                          'status': metric.status})
     autonomy = result.battery_autonomy
     if autonomy is not None:
@@ -377,6 +689,20 @@ def reporting_metric_rows(result, metadata):
                      'status': 'unavailable' if autonomy.hours is None else 'extrapolated',
                      'source': 'Battery Energy, paired initial SOC and elapsed Track Time',
                      'definition': definition, 'reason': autonomy.reason, 'warning': autonomy.warning})
+    return rows
+
+
+def presentation_reporting_rows(result, metadata):
+    rows = reporting_metric_rows(result, metadata)
+    agro = result.reporting_agro
+    if agro is not None:
+        rate = agro.working_window.get('rate_kg_per_m')
+        value = rate * 1000 if rate is not None else None
+        display = 'N/A' if value is None else '0.00 kg/km' if value == 0 else f'{value:+.2f} kg/km'
+        rows.append(dict(metric_id=WORK_PER_KM, label=WORK_LABEL, ppt_label=WORK_LABEL.upper(),
+                         value=value, unit='kg/km', display=display, source=agro.capacity.source,
+                         definition=WORK_DEFINITION, status=agro.capacity.status if value is not None else 'unavailable',
+                         reason=agro.working_window['reason']))
     return rows
 
 

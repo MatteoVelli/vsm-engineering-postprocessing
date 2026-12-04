@@ -1,6 +1,18 @@
-# Deterministic Release Notes - v1.5.2
+# Deterministic Release Notes - v1.5.4
 
-## Current Sergio release 1.5.2 (2026-11-23)
+## Current Sergio release 1.5.4 (2026-12-04)
+
+A brief reversal in inferred payload mass can now recover during travel and still produce a signed working rate. Excel updates the classification when eligible source values change. The quick-start guide explains the provisional limits and how to interpret N/A.
+
+## Previous Sergio release 1.5.3 (2026-12-01)
+
+Payload Loading/Unloading Rate uses the first 1,000 metres of a continuous working
+segment, or its full distance if shorter. Positive rates indicate loading and
+negative rates indicate unloading. Excel shows kg/m and kg/km. Slide 8 shows
+the signed kg/km rate and the selected working distance. For a mass-derived
+volume rate, supply a documented density.
+
+## Previous Sergio release 1.5.2 (2026-11-23)
 
 Open Executive Results or Agrochemical & Battery Behaviour to find the AUTONOMY card. It also appears in the alternate Hybrid view. Read the cycle qualification above the cards for the 85% SOC basis, unavailable results and sensitive Hybrid extrapolations.
 

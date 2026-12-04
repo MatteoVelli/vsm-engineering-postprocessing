@@ -56,7 +56,7 @@ try {
             $lastColumn = $main.UsedRange.Columns.Count
             for ($col = $startColumn; $col -le $lastColumn; $col++) {
                 $label = [string]$main.Cells.Item(3, $col).Value2
-                if ($label -like '*Agro Capacity*' -or $label -like '*Agro Charge/Discharge Rate*' -or $label -like '*Agro Discharge Rate*' -or $label -like '*Agro Mass Discharge Diagnostic*' -or $label -like '*Battery Pack Mass*') {
+                if ($label -like '*Maximum Payload*' -or $label -like '*Payload Loading/Unloading Rate*' -or $label -like '*Agro Capacity*' -or $label -like '*Agro Charge/Discharge Rate*' -or $label -like '*Agro Discharge Rate*' -or $label -like '*Agro Mass Discharge Diagnostic*' -or $label -like '*Battery Pack Mass*') {
                     if ([string]$main.Cells.Item(4, $col).Text -match '^#+$') { throw ('Clipped numeric reporting cell: ' + $label) }
                     $summary += [pscustomobject]@{label=$label; value=$main.Cells.Item(4, $col).Value2; formula=$main.Cells.Item(4, $col).Formula; display=$main.Cells.Item(4, $col).Text; number_format=$main.Cells.Item(4, $col).NumberFormat}
                 }
