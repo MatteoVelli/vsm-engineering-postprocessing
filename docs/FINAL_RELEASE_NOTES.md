@@ -1,6 +1,14 @@
-# Deterministic Release Notes - v1.5.4
+# Deterministic Release Notes - v1.5.5
 
-## Current Sergio release 1.5.4 (2026-12-04)
+## Current Sergio release 1.5.5 (2026-12-11)
+
+A small stationary change in hitch-force-derived payload can reverse as the vehicle departs. If further mass change during travel confirms the direction, the report gives a signed loading or unloading rate. A later stationary transfer cannot establish that rate. Excel updates the value, status and explanation when eligible source data or density changes. PowerPoint identifies the force inference alongside the rate. Ambiguous cases retain N/A.
+
+The rate still uses original observations over the first 1,000 working metres, or the actual distance of a shorter segment, with interpolation at the distance limit. Positive means loading and negative means unloading. Raw rises, falls and charts remain available. A mass-derived volume rate requires a documented density. Existing Electric, Hybrid and Diesel profiles, metric IDs, report layouts and Windows installation steps remain compatible.
+
+The 2 kg excursion and 2 s timing allowances are provisional classification criteria. Each departure leg has its own time limit. These bounds have no independent physical calibration. A genuine small transfer can resemble a hitch-force transient, and sparse sampling can obscure recovery. Consult the simulation load schedule when the physical cause matters.
+
+## Previous Sergio release 1.5.4 (2026-12-04)
 
 A brief reversal in inferred payload mass can now recover during travel and still produce a signed working rate. Excel updates the classification when eligible source values change. The quick-start guide explains the provisional limits and how to interpret N/A.
 

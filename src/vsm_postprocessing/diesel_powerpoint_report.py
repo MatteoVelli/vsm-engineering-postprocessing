@@ -258,6 +258,8 @@ def build_diesel_powerpoint(
             agro = excel_result.statistics_result.reporting_agro
             _remove(shapes[37])
             warning = agro.working_window['reason'] if agro else 'Payload mass source unavailable.'
+            if agro and not warning and agro.working_window.get('departure_excursion'):
+                warning = ppt.DEPARTURE_QUALIFICATION
             if warning:
                 ppt._add_text_box(slide, warning, Inches(.6), Inches(6.32), Inches(12.13), Inches(.46), font_size=10, color=ppt.RGBColor.from_string('D8E4FF'))
         if page in (5, 6, 7, 8, 9):

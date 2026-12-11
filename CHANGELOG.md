@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.5 - 2026-12-11 - Payload direction at departure
+
+- Recover the signed working payload rate when a small stationary change in force-derived mass reverses during departure and further moving mass change confirms the direction. A later transfer at standstill cannot establish moving work.
+- Keep live Excel values, status and explanations consistent when mass or density changes. PowerPoint identifies the force inference on the slide carrying the rate. The first-working-kilometre calculation, signed convention and raw observations are preserved.
+
 ## 1.5.4 - 2026-12-04 - Payload working direction
 
 - Restore the signed Payload Loading/Unloading Rate when inferred hitch-force mass briefly reverses and the recorded samples confirm recovery. The first working kilometre and full-route net calculations retain the original samples.

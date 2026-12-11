@@ -226,8 +226,14 @@ Repeated abrupt refills and gradual falls indicate unloading. A one-direction
 trace uses its observed direction. Mixed traces without a clear working direction,
 isolated unexplained jumps, invalid time or distance, and active or invalid reset
 signals leave the working rate unavailable. Selection uses the mapped mass signal
-as a proxy for working activity. A moving flat interval, reversal, or mass change
-at standstill ends the segment. Unchanged samples at standstill add no distance.
+as a proxy for working activity. A moving flat interval or mass change at
+standstill ends the segment. With force-derived mass, a brief, bounded reversal
+can qualify when the original samples show recovery. At departure this requires
+a stationary outward change, crossing the starting mass during travel and
+sufficient further moving mass change. A later stationary transfer cannot
+establish moving work. The sampling limits and their physical interpretation
+are described in the [client quick start](CLIENT_QUICK_START.md).
+Unchanged samples at standstill add no distance.
 The working rate is (final minus initial mass) / working distance on the first
 such segment, stopping at 1,000 m or its earlier end. Mass is interpolated at the
 distance limit. Excel and PowerPoint share this rule. The trace records sample

@@ -35,7 +35,7 @@ from .profile_statistics import CanonicalReportMetric, build_canonical_report_me
 from .profile_soil_kpis import build_soil_powerpoint_metrics, soil_kpi_cards
 from .profile_plotting import ProfilePlottingResult, render_profile_plots
 from .report_metadata import ReportMetadata
-from .agro_reporting import WORK_PER_KM, presentation_reporting_rows
+from .agro_reporting import DEPARTURE_QUALIFICATION, WORK_PER_KM, presentation_reporting_rows
 from .machine_specifications import machine_metadata_pills, machine_overview_lines
 from .report_profile import ReportingProfile
 from .statistics_engine import (
@@ -738,6 +738,8 @@ def _render_template_slide(
         if agro and 'rate_kg_per_m' in agro.working_window:
             span = agro.working_window['distance_m']
             note = f'First working segment: {span:,.2f} m. + loading / − unloading.'
+            if agro.working_window.get('departure_excursion'):
+                note += ' ' + DEPARTURE_QUALIFICATION
         elif agro and agro.capacity.value is None:
             note = 'Payload mass unavailable: ' + agro.capacity.reason.replace('negative inferred contents', 'negative calculated mass')
         if note:

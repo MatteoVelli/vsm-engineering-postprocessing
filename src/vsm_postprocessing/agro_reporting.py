@@ -37,6 +37,9 @@ EXCURSION_FAILURES = (
 )
 OPEN_EXCURSION = 'The run ended before the prior trend resumed.'
 AMBIGUOUS_PROGRESS = 'Closely spaced opposing changes equalled or exceeded net working progress.'
+DEPARTURE_PROGRESS = 'Working-window mass change does not resolve the opposing stationary change at departure.'
+DEPARTURE_WORK_UNCONFIRMED = 'Moving mass change after departure recovery is insufficient to confirm the working direction.'
+DEPARTURE_QUALIFICATION = 'Rate inferred from hitch force. The cause of the stationary change at departure is unverified.'
 MIXED_NET_WARNING = 'Mixed tank filling and emptying (possible refill). The net kg/km rate includes cancellation.'
 WORK_DEFINITION = ('Signed mass change divided by travelled metres in the first continuous loading or '
                    'unloading segment, up to 1,000 m. Interpolate mass at the distance limit. '
@@ -369,7 +372,56 @@ class WorkingExcursions:
     reason: str = ''
 
 
-def analyze_working_excursions(mass, distance, time, direction):
+@dataclass(frozen=True)
+class DepartureExcursion:
+    start: int
+    turn: int
+    recovery: int
+    depth_kg: float
+    moving_progress_after_recovery_kg: float
+
+
+def departure_landmarks(mass):
+    """Zero-based first change, first turning point and first crossing of the initial mass."""
+    steps = np.diff(mass)
+    changes = np.flatnonzero(steps)
+    if not changes.size:
+        return -1, -1, -1
+    start = int(changes[0])
+    outward = np.sign(steps[start])
+    turns = np.flatnonzero(outward * steps < 0)
+    crossed = np.flatnonzero(outward * (mass[0] - mass) > WORK_ROUNDOFF_KG)
+    return start, int(turns[0]) if turns.size else -1, int(crossed[0]) if crossed.size else -1
+
+
+def departure_excursion(mass, distance, time, landmarks):
+    """Identify a single short stationary displacement recovered during departure.
+
+    Both legs must be resolved. A long stationary hold before the first
+    change is immaterial. A hold inside either leg leaves its cause open.
+    """
+    start, turn, recovery = landmarks
+    if recovery < 0 or turn < 0:
+        return None
+    steps = np.diff(mass)
+    depth = abs(float(mass[turn] - mass[start]))
+    if (distance[turn] != distance[0] or np.any(steps[start:turn] == 0)
+            or depth > WORK_EXCURSION_KG + WORK_ROUNDOFF_KG
+            or time[turn] - time[start] > WORK_RECOVERY_S + WORK_ROUNDOFF_S):
+        return None
+    if (time[recovery] - time[turn] > WORK_RECOVERY_S + WORK_ROUNDOFF_S
+            or distance[recovery] <= distance[recovery-1]
+            or np.any(np.sign(steps[start]) * steps[turn:recovery] >= 0)):
+        return None
+    before = distance[turn:recovery]
+    if np.any((before > distance[0]) & (distance[turn+1:recovery+1] <= before)):
+        return None
+    moving = np.diff(distance[recovery:]) > 0
+    progress = -np.sign(steps[start]) * steps[recovery:][moving].sum()
+    return DepartureExcursion(start, turn, recovery, depth, float(progress))
+
+
+def analyze_working_excursions(mass, distance, time, direction, departure=None):
     """Audit the validated samples in order. Never shift an open event's anchor."""
     steps = direction * np.diff(mass)
     states = np.zeros(len(mass), dtype=int)
@@ -379,12 +431,16 @@ def analyze_working_excursions(mass, distance, time, direction):
         'limit_kg': WORK_EXCURSION_KG, 'limit_s': WORK_RECOVERY_S, 'recovered': 0,
         'max_depth_kg': 0., 'max_observed_duration_s': 0.,
     })
-    anchors = np.flatnonzero(steps < 0)
-    if not anchors.size:
-        return result
     evidence = result.evidence
     recovery = 0
     group_kg = 0.
+    if departure is not None:
+        recovery = departure.recovery
+        group_kg = departure.depth_kg
+        opposing[:recovery+1] = np.cumsum(np.r_[0., np.maximum(-steps[:recovery], 0.)])
+    anchors = recovery + np.flatnonzero(steps[recovery:] < 0)
+    if not anchors.size and departure is None:
+        return result
     for anchor in anchors:
         if anchor < recovery:
             continue
@@ -475,6 +531,7 @@ def _working_payload_window(report, distance, unit, clock_problem, reset_channel
     distance = distance * (1000 if unit == 'km' else 1)
     steps = np.diff(mass)
     excursions = None
+    departure = None
     details = {}
     if report.observed_rates:
         threshold = report.trace['net_mass_discharge']['mass_discontinuity']['threshold']
@@ -493,9 +550,18 @@ def _working_payload_window(report, distance, unit, clock_problem, reset_channel
         direction = int(np.sign(steps[np.flatnonzero(steps)[0]]))
         if report.trace['mass_source']['policy'] != 'force_inference':
             return {'reason': MIXED_WORK_REASON}
-        events = analyze_working_excursions(mass, distance, time, direction)
+        departure = departure_excursion(mass, distance, time, departure_landmarks(mass))
+        if departure is not None:
+            direction = -direction
+        events = analyze_working_excursions(mass, distance, time, direction, departure)
         details = {'excursion_evidence': events.evidence, 'candidate_direction': direction,
                    'reset_channel': reset_channel}
+        if departure is not None:
+            details['departure_excursion'] = {
+                **asdict(departure), 'start_time_s': float(time[departure.start]),
+                'turn_time_s': float(time[departure.turn]), 'recovery_time_s': float(time[departure.recovery]),
+                'stationary_change_kg': float(mass[departure.turn] - mass[departure.start]),
+            }
         if events.reason:
             return {**details, 'reason': MIXED_WORK_REASON + ' ' + events.reason}
         excursions = events.states
@@ -517,6 +583,15 @@ def _working_payload_window(report, distance, unit, clock_problem, reset_channel
     lower = start + int(np.searchsorted(samples, end_m, side='right')) - 1
     end_mass = float(np.interp(end_m, samples, mass[start:stop+1]))
     delta = end_mass - float(mass[start])
+    if departure is not None:
+        if direction * delta <= departure.depth_kg + WORK_ROUNDOFF_KG:
+            return {**details, 'reason': DEPARTURE_PROGRESS}
+        # A crossing cannot corroborate itself. Later stationary transfers cannot
+        # supply the directional advance needed to clear the existing group budget.
+        crossing_gain = direction * (mass[departure.recovery] - mass[0])
+        needed = max(0., events.evidence['largest_group_opposition_kg'] - crossing_gain)
+        if departure.moving_progress_after_recovery_kg <= needed + WORK_ROUNDOFF_KG:
+            return {**details, 'reason': DEPARTURE_WORK_UNCONFIRMED}
     if excursions is not None and direction * delta <= 0:
         return {**details, 'reason': 'Working endpoint mass does not support the observed direction.'}
     if excursions is not None:
@@ -591,11 +666,13 @@ def calculate_reporting_kpis(statistics_result, metadata):
     report.trace['net_mass_discharge'] = net_trace
     window = _working_payload_window(report, d, du, clock_problem, reset_channel, t)
     report.trace['working_payload_window'] = window
-    if window.get('recovered_excursions'):
+    if 'rate_kg_per_m' in window and (window.get('recovered_excursions') or window.get('departure_excursion')):
         # Preserve strict legacy values but qualify their sign-based diagnostics.
         old_reason = report.mass_rate.reason
+        qualifier = ('a recovered stationary change at departure.' if window.get('departure_excursion')
+                     else 'a recovered reversal.')
         strict_reason = Diagnostic('Full-route transfer rates require monotonic mass. The inferred mass has '
-                                   'a recovered reversal.', code='payload_raw_mass_reversal',
+                                   + qualifier, code='payload_raw_mass_reversal',
                                    severity='info', user_visible=False)
         report.trace['mass_rate_reason'] = strict_reason
         if report.rate.reason == old_reason:
@@ -605,9 +682,13 @@ def calculate_reporting_kpis(statistics_result, metadata):
                                             code='payload_net_cancellation', severity='info', user_visible=False)
                                  if w == MIXED_NET_WARNING else w for w in net_trace['warnings']]
     if 'rate_kg_per_m' in window:
+        departure = window.get('departure_excursion')
+        qualification = (f" At departure, the inferred mass recovered a stationary change of "
+                         f"{departure['depth_kg']:.6g} kg. Its physical cause is unverified."
+                         if departure else '')
         report.trace['warnings'].append(Diagnostic(
             f"{WORK_LABEL}: {1000 * window['rate_kg_per_m']:+,.2f} kg/km "
-            f"over the first {window['distance_m']:,.2f} working metres.",
+            f"over the first {window['distance_m']:,.2f} working metres." + qualification,
             code='payload_working_rate', severity='info'))
     elif report.net_payload_change_per_m is not None:
         report.trace['warnings'].append(Diagnostic(

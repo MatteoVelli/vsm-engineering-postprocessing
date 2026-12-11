@@ -2,7 +2,7 @@
 
 ## First-Time Setup
 
-1. Extract the complete v1.5.4 ZIP into `C:\VSM_PostProcessing\` or another short writable local folder outside OneDrive; do not run it inside the ZIP. Desktop and Documents may be synced.
+1. Extract the complete v1.5.5 ZIP into `C:\VSM_PostProcessing\` or another short writable local folder outside OneDrive; do not run it inside the ZIP. Desktop and Documents may be synced.
 2. Open the extracted folder.
 3. Double-click `SETUP_VSM_TOOL.bat`.
 4. Follow the on-screen instructions.
@@ -109,9 +109,9 @@ The existing combined soil charts and all other plots remain available. Missing
 or invalid wheel resistance measurements disable only their dependent plots;
 PowerPoint identifies unavailable plot data. Explicit legacy profiles are unchanged.
 
-The 2026-12-04 ZIP is named
-`VSM_Engineering_PostProcessing_v1.5.4_2026-12-04_Sergio_Ready.zip` and contains
-the shorter folder `VSM_Sergio_v1.5.4` to avoid Windows path-length problems.
+The 2026-12-11 ZIP is named
+`VSM_Engineering_PostProcessing_v1.5.5_2026-12-11_Sergio_Ready.zip` and contains
+the shorter folder `VSM_Sergio_v1.5.5` to avoid Windows path-length problems.
 Use a short local extraction location, such as `C:\VSM_PostProcessing\`, outside OneDrive.
 Keep the two root launchers beside `Tool`. With the complete real Electric 03
 reference inputs, this release generates 30 native Excel charts and 17 slides:
@@ -145,6 +145,16 @@ in each such group. Excel records the observed displacement and recovery time
 alongside the working distance. A larger, longer or unresolved reversal still requires review.
 These provisional limits govern direction classification only. Vehicle capacity and loading or unloading rate are separate quantities. Rates use the original VSM mass samples without a ±2 kg adjustment. If recovery cannot be confirmed or a limit is exceeded, the working rate can show N/A. Calibration against independently observed transfers is still pending.
 Full-route mass increase and decrease totals include every original increment.
+
+At departure, a small change in inferred mass can occur while Track Distance
+holds steady. The tool can report the subsequent moving rate if the change is
+within 2 kg, takes at most 2 s, and reverses past the starting mass during travel
+within a further 2 s of the turning point. Both legs must progress continuously,
+and the first working window must resolve more mass than the stationary change.
+After recovery, the inferred mass must continue in the working direction during
+travel. A later transfer at standstill cannot supply this evidence.
+The Statistics definition records the change at export. Its physical cause
+requires evidence from the simulation load schedule.
 
 Maximum Payload is calculated dynamically from the configured source: a direct
 simulation mass channel, or inferred mass from rear-hitch force using -Fz/9.81.
@@ -192,7 +202,7 @@ simulation operating points, without inferred capability curves or conversions.
 
 ## Supported Runtime
 
-Application version is 1.5.4. Use Python >=3.11,<3.12; automatic bootstrap
+Application version is 1.5.5. Use Python >=3.11,<3.12; automatic bootstrap
 targets official CPython 3.11.9. The tested Streamlit version is 1.49.1 (declared
 range >=1.49.1,<1.50). Setup installs NumPy >=1.26,<3, openpyxl >=3.1,<4,
 PyYAML >=6,<7, matplotlib >=3.9,<4 and python-pptx >=1,<2.

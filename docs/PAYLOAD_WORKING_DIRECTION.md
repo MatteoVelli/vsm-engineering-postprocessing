@@ -1,5 +1,9 @@
 # Payload working direction
 
+The [11 December departure investigation](PAYLOAD_DEPARTURE_VALIDATION.md) extends
+the initial-direction rule for inferred mass when an observed stationary change
+recovers during departure. The December 3 record below describes v1.5.4.
+
 ## Second-stage engineering review — 3 December 2026
 
 ### A. Previous implementation

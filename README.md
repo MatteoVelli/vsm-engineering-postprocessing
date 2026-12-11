@@ -2,10 +2,10 @@
 
 Professional deterministic Python tool for VSM simulation/test post-processing and engineering reporting.
 
-## Current release 1.5.4 (2026-12-04)
+## Current release 1.5.5 (2026-12-11)
 
-The current delivery is `VSM_Engineering_PostProcessing_v1.5.4_2026-12-04_Sergio_Ready.zip`.
-This release corrects the working rate for brief, recovered changes in inferred payload mass and updates the live Excel calculation.
+The current delivery is `VSM_Engineering_PostProcessing_v1.5.5_2026-12-11_Sergio_Ready.zip`.
+This release can report a signed working rate after a small stationary change in force-derived payload at departure, when subsequent travel confirms the working direction. Excel recalculates the result on edits. The report identifies the uncertainty in the stationary change.
 Install into a fresh short local folder such as `C:\VSM_PostProcessing\`, outside
 OneDrive. Preserve personal data before replacing an old installation; see the
 [client guide](docs/CLIENT_QUICK_START.md). Diesel ordinary temporal charts use
